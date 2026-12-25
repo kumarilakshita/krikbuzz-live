@@ -151,6 +151,11 @@ function App() {
 
       if (response.ok) {
         setBalls(data.balls);
+        const maxSeq = (data.balls || []).reduce(
+          (max, ball) => Math.max(max, Number(ball.seq) || 0),
+          0
+        );
+        lastSeqRef.current = Math.max(lastSeqRef.current, maxSeq);
       }
     } catch (error) {
       console.error('Failed to load balls:', error);
@@ -162,78 +167,121 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedMatchId]);
 
+  const lastSeqRef = useRef(0);
+
   useEffect(() => {
-    const ws = new WebSocket(`${WS_URL}?matchId=${selectedMatchId}&since=0`);
+    lastSeqRef.current = 0;
+    let ws;
+    let retry = 0;
+    let disposed = false;
 
-    ws.onopen = () => {
-      setConnection('Live');
+    function connect() {
+      if (disposed) return;
+
+      ws = new WebSocket(
+        `${WS_URL}?matchId=${selectedMatchId}&since=${lastSeqRef.current}`
+      );
+
+      ws.onopen = () => {
+        retry = 0;
+        setConnection('Live');
+      };
+
+      ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+
+        // The server sends ball fields flat on the message. Note that
+        // `ball` is also a field name (balls-in-over), so only treat it
+        // as a nested payload when it's actually an object.
+        if (data.type === 'ball') {
+          const ball =
+            data.ball && typeof data.ball === 'object' ? data.ball : data;
+          lastSeqRef.current = Math.max(
+            lastSeqRef.current,
+            Number(ball.seq) || 0
+          );
+
+          setBalls((previous) => {
+            const exists = previous.some(
+              (item) => item.seq === ball.seq
+            );
+
+            if (exists) return previous;
+
+            return [...previous, ball].sort(
+              (a, b) => a.seq - b.seq
+            );
+          });
+        }
+
+        if (data.type === 'ai_commentary') {
+          setBalls((previous) =>
+            previous.map((ball) =>
+              ball.seq === data.seq
+                ? { ...ball, commentary: data.text }
+                : ball
+            )
+          );
+        }
+
+        if (data.type === 'resync') {
+          loadBalls();
+          loadMatchDetail();
+        }
+
+        if (data.type === 'chat') {
+          setChatMessages((previous) => {
+            const exists = previous.some(
+              (item) => item.id === data.message.id
+            );
+
+            if (exists) return previous;
+
+            return [...previous, data.message];
+          });
+        }
+
+        if (data.type === 'leaderboard') {
+          setLeaderboard(data.leaderboard || []);
+        }
+
+        if (data.type === 'over_scored' || data.type === 'innings_summary') {
+          loadMatchDetail();
+        }
+
+        if (data.type === 'match_end') {
+          setMatchEnd(data);
+          loadMatchDetail();
+        }
+      };
+
+      ws.onclose = () => {
+        if (disposed) return;
+        setConnection('Reconnecting');
+        retry += 1;
+        setTimeout(connect, Math.min(5000, 500 * 2 ** retry));
+      };
+
+      ws.onerror = () => {
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+      };
+    }
+
+    connect();
+
+    // Safety net: REST refresh keeps the feed correct even if a socket
+    // silently stalls.
+    const healTimer = setInterval(loadBalls, 20000);
+
+    return () => {
+      disposed = true;
+      clearInterval(healTimer);
+      if (ws) ws.close();
     };
-
-    ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-
-      // The server sends ball fields flat on the message.
-      if (data.type === 'ball') {
-        const ball = data.ball ?? data;
-
-        setBalls((previous) => {
-          const exists = previous.some(
-            (item) => item.seq === ball.seq
-          );
-
-          if (exists) return previous;
-
-          return [...previous, ball].sort(
-            (a, b) => a.seq - b.seq
-          );
-        });
-      }
-
-      if (data.type === 'ai_commentary') {
-        setBalls((previous) =>
-          previous.map((ball) =>
-            ball.seq === data.seq
-              ? { ...ball, commentary: data.text }
-              : ball
-          )
-        );
-      }
-
-      if (data.type === 'resync') {
-        loadBalls();
-        loadMatchDetail();
-      }
-
-      if (data.type === 'chat') {
-        setChatMessages((previous) => {
-          const exists = previous.some(
-            (item) => item.id === data.message.id
-          );
-
-          if (exists) return previous;
-
-          return [...previous, data.message];
-        });
-      }
-
-      if (data.type === 'leaderboard') {
-        setLeaderboard(data.leaderboard || []);
-      }
-
-      if (data.type === 'over_scored' || data.type === 'innings_summary') {
-        loadMatchDetail();
-      }
-
-      if (data.type === 'match_end') {
-        setMatchEnd(data);
-        loadMatchDetail();
-      }
-    };
-
-    ws.onclose = () => setConnection('Disconnected');
-    ws.onerror = () => setConnection('Connection error');
-
-    return () => ws.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedMatchId]);
 
