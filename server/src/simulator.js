@@ -1,9 +1,16 @@
-
 import { Router } from 'express';
 import { pool } from './db.js';
 import { requireAuth, requireRole } from './auth.js';
-import { broadcastBall } from './realtime.js';
+import {
+  broadcastBall,
+  broadcastOverScored,
+  broadcastLeaderboard,
+  broadcastInningsSummary,
+  broadcastMatchEnd,
+} from './realtime.js';
 import { scoreCompletedOver } from './predictions.js';
+import { getLeaderboard, ballJson, oversText } from './api.js';
+import { notifyMatch } from './push.js';
 
 export const simulatorRouter = Router();
 
@@ -133,56 +140,61 @@ const cycles = [
   },
 ];
 
+const WICKET_TYPES = [
+  ['bowled', 25],
+  ['caught', 35],
+  ['lbw', 15],
+  ['run_out', 10],
+  ['stumped', 10],
+  ['hit_wicket', 5],
+];
+
+const RUN_OUTCOMES = [
+  [0, 35], [1, 30], [2, 12], [3, 2], [4, 15], [6, 6],
+];
+
+function pickWeighted(entries) {
+  const roll = Math.random() * 100;
+  let total = 0;
+  for (const [value, weight] of entries) {
+    total += weight;
+    if (roll < total) return value;
+  }
+  return entries[entries.length - 1][0];
+}
+
+function cycleInfoForTeams(team1, team2) {
+  const found = cycles.find(
+    (c) =>
+      (c.teamA === team1 && c.teamB === team2) ||
+      (c.teamA === team2 && c.teamB === team1)
+  );
+  return found || cycles[0];
+}
+
 // Only live matches appear in the match selector.
 simulatorRouter.get('/', async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT id, name, status, last_seq, created_at
+      `SELECT id, name, status, team1, team2, last_seq, created_at
        FROM matches
        WHERE status = 'live'
        ORDER BY created_at DESC`
     );
 
-    res.json({ matches: result.rows });
+    res.json({
+      matches: result.rows.map((m) => ({
+        id: m.id,
+        name: m.name,
+        status: m.status,
+        team1: m.team1,
+        team2: m.team2,
+        createdAt: m.created_at,
+      })),
+    });
   } catch (error) {
     console.error('Get matches error:', error);
     res.status(500).json({ error: 'Failed to fetch matches' });
-  }
-});
-
-simulatorRouter.get('/:id/balls', async (req, res) => {
-  const matchId = req.params.id;
-  const since = Number(req.query.since ?? 0);
-
-  if (!Number.isInteger(since) || since < 0) {
-    return res.status(400).json({
-      error: 'since must be a non-negative integer',
-    });
-  }
-
-  try {
-    const match = await pool.query(
-      'SELECT id FROM matches WHERE id = $1',
-      [matchId]
-    );
-
-    if (match.rows.length === 0) {
-      return res.status(404).json({ error: 'Match not found' });
-    }
-
-    const result = await pool.query(
-      `SELECT *
-       FROM balls
-       WHERE match_id = $1 AND seq > $2
-       ORDER BY seq ASC
-       LIMIT 5000`,
-      [matchId, since]
-    );
-
-    res.json({ balls: result.rows });
-  } catch (error) {
-    console.error('Balls feed error:', error);
-    res.status(500).json({ error: 'Failed to fetch balls' });
   }
 });
 
@@ -201,12 +213,14 @@ simulatorRouter.post(
 
     try {
       const matchId = `match-${Date.now()}`;
+      const matchName = name.trim();
+      const [team1, team2] = matchName.split(/\s+vs\s+/i).map((s) => s?.trim());
 
       const result = await pool.query(
-        `INSERT INTO matches (id, name, status, last_seq)
-         VALUES ($1, $2, 'live', 0)
-         RETURNING id, name, status, last_seq, created_at`,
-        [matchId, name.trim()]
+        `INSERT INTO matches (id, name, status, last_seq, team1, team2)
+         VALUES ($1, $2, 'live', 0, $3, $4)
+         RETURNING id, name, status, team1, team2, last_seq, created_at`,
+        [matchId, matchName, team1 || null, team2 || null]
       );
 
       res.status(201).json({
@@ -221,9 +235,10 @@ simulatorRouter.post(
 );
 
 class BallSimulator {
-  constructor(matchId, cycleInfo, onComplete = null) {
+  constructor(matchId, cycleInfo, meta, onComplete = null) {
     this.matchId = matchId;
     this.cycleInfo = cycleInfo;
+    this.meta = meta;
     this.onComplete = onComplete;
     this.running = false;
     this.timer = null;
@@ -234,7 +249,23 @@ class BallSimulator {
       legalBalls: 0,
       score: 0,
       wickets: 0,
+      pair: [],
+      batIndex: 2,
+      dismissed: new Set(),
     };
+  }
+
+  squad(inning) {
+    return inning === 1 ? this.cycleInfo.playersA : this.cycleInfo.playersB;
+  }
+
+  bowlingSquad(inning) {
+    return inning === 1 ? this.cycleInfo.playersB : this.cycleInfo.playersA;
+  }
+
+  bowlerForOver(inning, over) {
+    const squad = this.bowlingSquad(inning);
+    return squad[(over - 1) % squad.length];
   }
 
   async restoreState() {
@@ -247,7 +278,10 @@ class BallSimulator {
       [this.matchId]
     );
 
-    if (!result.rows.length) return;
+    if (!result.rows.length) {
+      this.resetBattingPair();
+      return;
+    }
 
     const lastBall = result.rows[0];
 
@@ -293,10 +327,39 @@ class BallSimulator {
     this.state.score = scoreResult.rows[0].score;
     this.state.wickets = scoreResult.rows[0].wickets;
 
+    // Rebuild the dismissed set and active batting pair for this innings.
+    const { rows: dismissedRows } = await pool.query(
+      `SELECT DISTINCT out_batter FROM balls
+       WHERE match_id = $1 AND innings = $2 AND out_batter IS NOT NULL`,
+      [this.matchId, this.state.innings]
+    );
+    this.state.dismissed = new Set(
+      dismissedRows.map((r) => r.out_batter)
+    );
+
+    const squad = this.squad(this.state.innings);
+    const active = squad.filter((p) => !this.state.dismissed.has(p));
+    this.state.pair = active.slice(0, 2);
+    const used = new Set([...this.state.dismissed, ...this.state.pair]);
+    const nextIdx = squad.findIndex((p) => !used.has(p));
+    this.state.batIndex = nextIdx === -1 ? squad.length : nextIdx;
+
+    if (this.state.pair.length < 2) {
+      this.state.pair = squad.filter((p) => !this.state.dismissed.has(p));
+    }
+
     console.log(
       `Restored ${this.matchId}: innings ${this.state.innings}, ` +
-      `over ${this.state.over}, legal balls ${this.state.legalBalls}`
+      `over ${this.state.over}, legal balls ${this.state.legalBalls}, ` +
+      `pair ${this.state.pair.join(' & ')}`
     );
+  }
+
+  resetBattingPair() {
+    const squad = this.squad(this.state.innings);
+    this.state.pair = squad.slice(0, 2);
+    this.state.batIndex = 2;
+    this.state.dismissed = new Set();
   }
 
   start() {
@@ -330,7 +393,7 @@ class BallSimulator {
 
       if (ball) {
         console.log(
-          `${this.cycleInfo.teamA} vs ${this.cycleInfo.teamB}: ` +
+          `${this.meta.team1} vs ${this.meta.team2}: ` +
           `Innings ${ball.innings}, Over ${ball.over}, ` +
           `Ball ${ball.ball_in_over}, Runs ` +
           `${Number(ball.runs_bat) + Number(ball.extras)}, Seq ${ball.seq}`
@@ -342,6 +405,9 @@ class BallSimulator {
         ball.is_legal === true &&
         Number(ball.ball_in_over) === 6;
 
+      const inningsComplete =
+        overComplete && Number(ball.over) === 5;
+
       if (overComplete && ball) {
         try {
           await scoreCompletedOver(
@@ -349,19 +415,25 @@ class BallSimulator {
             ball.innings,
             ball.over
           );
+
+          broadcastOverScored(this.matchId);
+          broadcastLeaderboard(
+            this.matchId,
+            await getLeaderboard(this.matchId)
+          );
         } catch (error) {
           console.error('Prediction scoring failed:', error.message);
         }
       }
 
+      if (inningsComplete && ball) {
+        await this.emitInningsSummary(ball.innings);
+      }
+
       if (!this.running) return;
 
       const matchComplete =
-        ball !== null &&
-        ball.is_legal === true &&
-        Number(ball.ball_in_over) === 6 &&
-        Number(ball.over) === 5 &&
-        Number(ball.innings) === 2;
+        inningsComplete && Number(ball.innings) === 2;
 
       if (matchComplete) {
         this.stop();
@@ -371,8 +443,16 @@ class BallSimulator {
           [this.matchId]
         );
 
+        const result = await this.computeMatchResult();
+        broadcastMatchEnd(this.matchId, result);
+        notifyMatch(this.matchId, {
+          title: 'Match finished',
+          body: result.summary,
+          tag: `match-${this.matchId}`,
+        });
+
         console.log(
-          `Completed: ${this.cycleInfo.teamA} vs ${this.cycleInfo.teamB}`
+          `Completed: ${this.meta.team1} vs ${this.meta.team2}`
         );
 
         if (this.onComplete) this.onComplete();
@@ -384,6 +464,95 @@ class BallSimulator {
       console.error('Simulator error:', error);
       this.stop();
     }
+  }
+
+  async emitInningsSummary(innings) {
+    try {
+      const { rows } = await pool.query(
+        `SELECT
+           COALESCE(SUM(runs_bat + extras), 0)::int AS runs,
+           COUNT(*) FILTER (WHERE wicket)::int AS wickets,
+           COUNT(*) FILTER (WHERE is_legal)::int AS legal_balls
+         FROM balls
+         WHERE match_id = $1 AND innings = $2`,
+        [this.matchId, innings]
+      );
+
+      const inn = rows[0];
+      const battingTeam = innings === 1 ? this.meta.team1 : this.meta.team2;
+      const score = `${battingTeam} ${inn.runs}/${inn.wickets}`;
+      const overs = oversText(inn.legal_balls);
+
+      const { rows: top } = await pool.query(
+        `SELECT batter AS name, SUM(runs_bat)::int AS runs
+         FROM balls
+         WHERE match_id = $1 AND innings = $2 AND is_legal
+         GROUP BY batter
+         ORDER BY runs DESC
+         LIMIT 1`,
+        [this.matchId, innings]
+      );
+
+      const highlights = [];
+      if (top[0]) {
+        highlights.push(`${top[0].name} top scored ${top[0].runs}`);
+      }
+
+      const summary =
+        `${battingTeam} reached ${inn.runs}/${inn.wickets} ` +
+        `in ${overs} overs (${innings === 1 ? '1st' : '2nd'} innings).`;
+
+      broadcastInningsSummary(this.matchId, {
+        innings,
+        score,
+        overs,
+        summary,
+        highlights,
+      });
+
+      notifyMatch(this.matchId, {
+        title: `Innings ${innings} done`,
+        body: summary,
+        tag: `innings-${this.matchId}-${innings}`,
+      });
+    } catch (error) {
+      console.error('Innings summary failed:', error.message);
+    }
+  }
+
+  async computeMatchResult() {
+    const { rows } = await pool.query(
+      `SELECT innings, COALESCE(SUM(runs_bat + extras), 0)::int AS runs
+       FROM balls
+       WHERE match_id = $1
+       GROUP BY innings
+       ORDER BY innings`,
+      [this.matchId]
+    );
+
+    const inn1 = rows.find((r) => Number(r.innings) === 1);
+    const inn2 = rows.find((r) => Number(r.innings) === 2);
+    const r1 = inn1 ? inn1.runs : 0;
+    const r2 = inn2 ? inn2.runs : 0;
+
+    let winner;
+    if (r1 === r2) winner = 'Draw';
+    else winner = r1 > r2 ? this.meta.team1 : this.meta.team2;
+
+    const margin = Math.abs(r1 - r2);
+    const summary = winner === 'Draw'
+      ? `${this.meta.team1} and ${this.meta.team2} tied at ${r1} runs each.`
+      : `${winner} won by ${margin} runs ` +
+        `(${this.meta.team1} ${r1} vs ${this.meta.team2} ${r2}).`;
+
+    return {
+      winner,
+      team1: this.meta.team1,
+      team2: this.meta.team2,
+      team1Score: r1,
+      team2Score: r2,
+      summary,
+    };
   }
 
   async generateBall() {
@@ -406,12 +575,18 @@ class BallSimulator {
 
       const seq = result.rows[0].last_seq;
 
+      const innings = this.state.innings;
+      const battingTeam = innings === 1 ? this.meta.team1 : this.meta.team2;
+      const bowlingTeam = innings === 1 ? this.meta.team2 : this.meta.team1;
+
       let runsBat = 0;
       let extras = 0;
       let extraType = null;
       let isLegal = true;
       let wicket = false;
       let wicketType = null;
+      let outBatter = null;
+      let fielder = null;
 
       const random = Math.random();
 
@@ -423,58 +598,62 @@ class BallSimulator {
         extras = 1;
         extraType = 'no-ball';
         isLegal = false;
+
+        // No-balls can still produce batting runs.
+        wicket = this.state.wickets < 10 && Math.random() < 0.03;
+        if (!wicket) {
+          runsBat = pickWeighted(RUN_OUTCOMES);
+        }
       } else {
-        wicket = Math.random() < 0.03;
+        wicket = this.state.wickets < 10 && Math.random() < 0.03;
 
         if (wicket) {
-          wicketType = 'bowled';
+          wicketType = pickWeighted(WICKET_TYPES);
         } else {
-          const outcomes = [
-            [0, 35], [1, 30], [2, 12],
-            [3, 2], [4, 15], [6, 6],
-          ];
-
-          const roll = Math.random() * 100;
-          let total = 0;
-
-          for (const [runs, weight] of outcomes) {
-            total += weight;
-
-            if (roll < total) {
-              runsBat = runs;
-              break;
-            }
-          }
+          runsBat = pickWeighted(RUN_OUTCOMES);
         }
       }
 
-      const battingPlayers =
-        this.state.innings === 1
-          ? this.cycleInfo.playersA
-          : this.cycleInfo.playersB;
+      const striker = this.state.pair[0];
+      const nonStriker = this.state.pair[1];
+      const batter = striker || this.squad(innings)[0];
+      const bowler = this.bowlerForOver(innings, this.state.over);
 
-      const bowlingPlayers =
-        this.state.innings === 1
-          ? this.cycleInfo.playersB
-          : this.cycleInfo.playersA;
+      const fieldingSquad = this.bowlingSquad(innings);
 
-      const batter =
-        battingPlayers[Math.floor(Math.random() * battingPlayers.length)];
+      if (wicket) {
+        if (wicketType === 'run_out') {
+          outBatter = nonStriker || batter;
+        } else {
+          outBatter = batter;
+        }
 
-      const bowler =
-        bowlingPlayers[Math.floor(Math.random() * bowlingPlayers.length)];
+        if (wicketType === 'caught' || wicketType === 'run_out') {
+          const candidates = fieldingSquad.filter((p) => p !== bowler);
+          fielder = candidates[
+            Math.floor(Math.random() * candidates.length)
+          ];
+        }
 
-      const commentary = wicket
-        ? `${batter} is out! ${bowler} takes the wicket.`
-        : runsBat === 4
-          ? `${batter} hits a boundary!`
-          : runsBat === 6
-            ? `${batter} sends it for six!`
-            : extraType === 'wide'
-              ? `${bowler} bowls a wide.`
-              : extraType === 'no-ball'
-                ? `${bowler} bowls a no-ball.`
-                : `${batter} scores ${runsBat} run(s).`;
+        this.state.dismissed.add(outBatter);
+        this.state.wickets += 1;
+
+        // Replacement batsman comes in for the dismissed player.
+        const squad = this.squad(innings);
+        const replacement = squad[this.state.batIndex];
+        if (replacement && !this.state.dismissed.has(replacement)) {
+          const idx = this.state.pair.indexOf(outBatter);
+          if (idx !== -1) this.state.pair[idx] = replacement;
+          this.state.batIndex += 1;
+        }
+      }
+
+      const commentary = this.buildCommentary({
+        batter, bowler, fielder, runsBat, extras, extraType,
+        isLegal, wicket, wicketType, battingTeam,
+        score: this.state.score + runsBat + extras,
+        wickets: this.state.wickets + (wicket ? 1 : 0),
+      });
 
       const ballInOver = this.state.legalBalls + 1;
 
@@ -488,17 +667,19 @@ class BallSimulator {
         `INSERT INTO balls (
           match_id, seq, innings, over, ball_in_over,
           batter, bowler, runs_bat, extras, extra_type,
-          is_legal, wicket, wicket_type, commentary
+          is_legal, wicket, wicket_type, out_batter, fielder,
+          commentary
         )
         VALUES (
           $1, $2, $3, $4, $5, $6, $7,
-          $8, $9, $10, $11, $12, $13, $14
+          $8, $9, $10, $11, $12, $13, $14, $15, $16
         )
         RETURNING *`,
         [
-          this.matchId, seq, this.state.innings, this.state.over,
+          this.matchId, seq, innings, this.state.over,
           ballInOver, batter, bowler, runsBat, extras,
-          extraType, isLegal, wicket, wicketType, commentary,
+          extraType, isLegal, wicket, wicketType, outBatter, fielder,
+          commentary,
         ]
       );
 
@@ -511,12 +692,27 @@ class BallSimulator {
 
       await client.query('COMMIT');
 
-      broadcastBall(rows[0]);
+      const serialized = ballJson(rows[0], this.meta);
+      broadcastBall(serialized);
+
+      if (wicket) {
+        notifyMatch(this.matchId, {
+          title: 'Wicket!',
+          body: `${outBatter} is out (${wicketType}) — ${battingTeam} ${this.state.score}/${this.state.wickets}`,
+          tag: `wicket-${this.matchId}-${seq}`,
+        });
+      }
 
       this.state.score += runsBat + extras;
 
-      if (wicket) this.state.wickets += 1;
-      if (isLegal) this.state.legalBalls += 1;
+      if (isLegal) {
+        this.state.legalBalls += 1;
+        // Strike rotation on odd runs off a legal delivery.
+        if (runsBat % 2 === 1 && this.state.pair.length === 2) {
+          [this.state.pair[0], this.state.pair[1]] =
+            [this.state.pair[1], this.state.pair[0]];
+        }
+      }
 
       if (this.state.legalBalls === 6) {
         this.state.legalBalls = 0;
@@ -527,6 +723,7 @@ class BallSimulator {
             this.state.over = 1;
             this.state.score = 0;
             this.state.wickets = 0;
+            this.resetBattingPair();
           } else {
             return rows[0];
           }
@@ -548,24 +745,88 @@ class BallSimulator {
       client.release();
     }
   }
+
+  buildCommentary(ball) {
+    const {
+      batter, bowler, fielder, runsBat, extras, extraType,
+      wicket, wicketType, battingTeam, score, wickets,
+    } = ball;
+
+    const scoreCtx = `${battingTeam} ${score}/${wickets}`;
+
+    if (wicket) {
+      switch (wicketType) {
+        case 'bowled':
+          return `${bowler} strikes! ${batter} is bowled — ${scoreCtx}.`;
+        case 'caught':
+          return `${batter} edges it and ${fielder} holds the catch — ${scoreCtx}.`;
+        case 'lbw':
+          return `Plumb! ${batter} is given out lbw off ${bowler} — ${scoreCtx}.`;
+        case 'run_out':
+          return `Run out! ${fielder} breaks the stumps on ${batter} — ${scoreCtx}.`;
+        case 'stumped':
+          return `${batter} misses the keeper's glove — stumped off ${bowler}! ${scoreCtx}.`;
+        case 'hit_wicket':
+          return `${batter} hits the ball onto their own stumps! ${scoreCtx}.`;
+        default:
+          return `${batter} is out! ${bowler} takes the wicket — ${scoreCtx}.`;
+      }
+    }
+
+    if (extraType === 'wide') {
+      return `${bowler} strays down the leg side — wide called. ${scoreCtx}.`;
+    }
+
+    if (extraType === 'no-ball') {
+      return `${bowler} oversteps — no-ball. ${batter} gets a free hit. ${scoreCtx}.`;
+    }
+
+    if (runsBat === 4) {
+      return `${batter} finds the gap and races to the rope — FOUR! ${scoreCtx}.`;
+    }
+
+    if (runsBat === 6) {
+      return `${batter} launches it into the stands — SIX! ${scoreCtx}.`;
+    }
+
+    if (runsBat === 0) {
+      return `${bowler} beats the bat — dot ball. ${scoreCtx}.`;
+    }
+
+    if (runsBat === 2) {
+      return `${batter} works it into the gap for two. ${scoreCtx}.`;
+    }
+
+    if (runsBat === 3) {
+      return `${batter} gambles and scrambles through for three! ${scoreCtx}.`;
+    }
+
+    return `${batter} nudges it away for a single. ${scoreCtx}.`;
+  }
 }
 
 async function createAndStartMatch(cycleInfo) {
   const matchId = `cycle-${cycleInfo.cycle}-${Date.now()}`;
-  const matchName =
-    `${cycleInfo.teamA} vs ${cycleInfo.teamB}`;
+  const matchName = `${cycleInfo.teamA} vs ${cycleInfo.teamB}`;
 
   await pool.query(
-    `INSERT INTO matches (id, name, status, last_seq)
-     VALUES ($1, $2, 'live', 0)`,
-    [matchId, matchName]
+    `INSERT INTO matches (id, name, status, last_seq, team1, team2)
+     VALUES ($1, $2, 'live', 0, $3, $4)`,
+    [matchId, matchName, cycleInfo.teamA, cycleInfo.teamB]
   );
 
   console.log(`Starting LIVE match: ${matchName}`);
 
+  const meta = {
+    team1: cycleInfo.teamA,
+    team2: cycleInfo.teamB,
+    cycle: cycleInfo.cycle,
+  };
+
   const simulator = new BallSimulator(
     matchId,
     cycleInfo,
+    meta,
     () => {
       simulators.delete(matchId);
 
@@ -627,13 +888,15 @@ simulatorRouter.post(
 
     try {
       const match = await pool.query(
-        'SELECT id, status FROM matches WHERE id = $1',
+        'SELECT * FROM matches WHERE id = $1',
         [matchId]
       );
 
       if (!match.rows.length) {
         return res.status(404).json({ error: 'Match not found' });
       }
+
+      const matchRow = match.rows[0];
 
       if (action === 'stop') {
         const simulator = simulators.get(matchId);
@@ -670,7 +933,7 @@ simulatorRouter.post(
           'DELETE FROM balls WHERE match_id = $1',
           [matchId]
         );
-      } else if (match.rows[0].status === 'completed') {
+      } else if (matchRow.status === 'completed') {
         return res.status(409).json({
           error: 'Match is completed. Use restart to begin again.',
         });
@@ -679,7 +942,35 @@ simulatorRouter.post(
       let simulator = simulators.get(matchId);
 
       if (!simulator) {
-        simulator = new BallSimulator(matchId, cycles[0]);
+        const team1 = matchRow.team1 || matchRow.name.split(/\s+vs\s+/i)[0]?.trim();
+        const team2 = matchRow.team2 || matchRow.name.split(/\s+vs\s+/i)[1]?.trim();
+        let cycleInfo = cycleInfoForTeams(team1, team2);
+
+        // If the fixture is reversed relative to the roster, swap sides
+        // so playersA always belongs to team1.
+        if (team1 && cycleInfo.teamA !== team1 && cycleInfo.teamB === team1) {
+          cycleInfo = {
+            ...cycleInfo,
+            teamA: cycleInfo.teamB,
+            teamB: cycleInfo.teamA,
+            playersA: cycleInfo.playersB,
+            playersB: cycleInfo.playersA,
+          };
+        } else {
+          cycleInfo = {
+            ...cycleInfo,
+            teamA: team1 || cycleInfo.teamA,
+            teamB: team2 || cycleInfo.teamB,
+          };
+        }
+
+        const meta = {
+          team1: cycleInfo.teamA,
+          team2: cycleInfo.teamB,
+          cycle: cycleInfo.cycle,
+        };
+
+        simulator = new BallSimulator(matchId, cycleInfo, meta);
 
         await simulator.restoreState();
 

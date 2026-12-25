@@ -79,9 +79,14 @@ chatRouter.post('/:id/chat', requireAuth, async (req, res) => {
       [matchId, userId, text]
     );
 
+    const row = result.rows[0];
     const message = {
-      ...result.rows[0],
-      user_name: userName,
+      id: row.id,
+      matchId: row.match_id,
+      userId: row.user_id,
+      name: userName,
+      text: row.text,
+      createdAt: row.created_at,
     };
 
     broadcastChat(message);
@@ -113,8 +118,8 @@ chatRouter.get('/:id/chat', async (req, res) => {
     }
 
     const result = await pool.query(
-      `SELECT c.id, c.match_id, c.user_id, c.text, c.created_at,
-              u.name AS user_name
+      `SELECT c.id, c.match_id AS "matchId", c.user_id AS "userId",
+              c.text, c.created_at AS "createdAt", u.name
        FROM chat_messages c
        JOIN users u ON u.id = c.user_id
        WHERE c.match_id = $1

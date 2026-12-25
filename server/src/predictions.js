@@ -106,53 +106,6 @@ predictionsRouter.post(
   }
 );
 
-// Get the match leaderboard.
-predictionsRouter.get(
-  '/:id/leaderboard',
-  async (req, res) => {
-    const matchId = req.params.id;
-
-    try {
-      const match = await pool.query(
-        'SELECT id FROM matches WHERE id = $1',
-        [matchId]
-      );
-
-      if (match.rows.length === 0) {
-        return res.status(404).json({
-          error: 'Match not found',
-        });
-      }
-
-      const result = await pool.query(
-        `SELECT
-           u.id AS user_id,
-           u.name,
-           COALESCE(SUM(p.points), 0)::int AS points,
-           COUNT(p.id)::int AS predictions_count
-         FROM users u
-         LEFT JOIN predictions p
-           ON p.user_id = u.id
-          AND p.match_id = $1
-         GROUP BY u.id, u.name
-         ORDER BY points DESC, u.name ASC
-         LIMIT 100`,
-        [matchId]
-      );
-
-      return res.json({
-        leaderboard: result.rows,
-      });
-    } catch (error) {
-      console.error('Leaderboard error:', error);
-
-      return res.status(500).json({
-        error: 'Failed to load leaderboard',
-      });
-    }
-  }
-);
-
 // Score predictions when an over is completed.
 // Exact bucket prediction earns 10 points.
 export async function scoreCompletedOver(matchId, innings, over) {
@@ -189,6 +142,7 @@ export async function scoreCompletedOver(matchId, innings, over) {
       THEN 3
       ELSE 0
     END,
+         scored_bucket = $4,
          scored_at = NOW()
      WHERE match_id = $1
        AND innings = $2

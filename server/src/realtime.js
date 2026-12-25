@@ -1,6 +1,11 @@
-
 import { WebSocketServer } from 'ws';
 import { pool } from './db.js';
+import {
+  getMatch,
+  matchMeta,
+  ballJson,
+  getLeaderboard,
+} from './api.js';
 
 let wss;
 
@@ -10,166 +15,131 @@ export function initializeRealtime(server) {
     path: '/ws',
   });
 
-  wss.on('connection', (ws) => {
-    console.log('A fan connected to WebSocket');
-
+  wss.on('connection', async (ws, req) => {
     ws.matchId = null;
-    ws.isReplaying = false;
-    ws.pendingBalls = [];
-    ws.lastSentSeq = 0;
+    ws.lastSeq = 0;
 
+    const url = new URL(req.url, 'http://localhost');
+    const queryMatchId = url.searchParams.get('matchId');
+    const since = Number(url.searchParams.get('since') || 0);
+
+    if (queryMatchId) {
+      await subscribe(ws, queryMatchId, Number.isInteger(since) && since >= 0 ? since : 0);
+      return;
+    }
+
+    // Legacy subscribe-message protocol.
     ws.on('message', async (message) => {
       try {
         const data = JSON.parse(message.toString());
-
-        if (data.type !== 'subscribe') {
-          return;
-        }
-
+        if (data.type !== 'subscribe') return;
         const { matchId, afterSeq = 0 } = data;
-
-        if (
-          typeof matchId !== 'string' ||
-          !Number.isInteger(afterSeq) ||
-          afterSeq < 0
-        ) {
-          ws.send(JSON.stringify({
-            type: 'error',
-            message: 'Invalid subscription',
-          }));
+        if (typeof matchId !== 'string' || !Number.isInteger(afterSeq) || afterSeq < 0) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Invalid subscription' }));
           return;
         }
-
-        const match = await pool.query(
-          'SELECT id FROM matches WHERE id = $1',
-          [matchId]
-        );
-
-        if (match.rows.length === 0) {
-          ws.send(JSON.stringify({
-            type: 'error',
-            message: 'Match not found',
-          }));
-          return;
-        }
-
-        // Begin buffering live balls before fetching replay.
-        ws.matchId = matchId;
-        ws.isReplaying = true;
-        ws.pendingBalls = [];
-        ws.lastSentSeq = afterSeq;
-
-        const { rows } = await pool.query(
-          `SELECT *
-           FROM balls
-           WHERE match_id = $1 AND seq > $2
-           ORDER BY seq ASC`,
-          [matchId, afterSeq]
-        );
-
-        if (ws.readyState !== 1) {
-          return;
-        }
-
-        // Send previously missed balls first.
-        ws.send(JSON.stringify({
-          type: 'replay',
-          matchId,
-          balls: rows,
-        }));
-
-        if (rows.length > 0) {
-          ws.lastSentSeq = rows[rows.length - 1].seq;
-        }
-
-        // Remove duplicates and sort buffered live balls.
-        const uniquePending = new Map();
-
-        for (const ball of ws.pendingBalls) {
-          if (ball.seq > ws.lastSentSeq) {
-            uniquePending.set(ball.seq, ball);
-          }
-        }
-
-        const pending = [...uniquePending.values()]
-          .sort((a, b) => a.seq - b.seq);
-
-        ws.pendingBalls = [];
-        ws.isReplaying = false;
-
-        // Deliver buffered balls after replay.
-        for (const ball of pending) {
-          if (ws.readyState !== 1) {
-            break;
-          }
-
-          ws.send(JSON.stringify({
-            type: 'ball',
-            matchId,
-            ball,
-          }));
-
-          ws.lastSentSeq = ball.seq;
-        }
-
-        console.log(
-          `Replay sent for ${matchId}: ${rows.length} balls`
-        );
+        await subscribe(ws, matchId, afterSeq, true);
       } catch (error) {
         console.error('WebSocket message error:', error);
       }
     });
 
     ws.on('close', () => {
-      console.log('A fan disconnected');
+      ws.matchId = null;
     });
   });
 
   console.log('WebSocket server ready at /ws');
 }
 
-export function broadcastBall(ball) {
+async function subscribe(ws, matchId, since, silent = false) {
+  const match = await getMatch(matchId);
+  if (!match) {
+    ws.send(JSON.stringify({ type: 'error', message: 'Match not found' }));
+    return;
+  }
+
+  const meta = matchMeta(match);
+  ws.matchId = matchId;
+  ws.lastSeq = since;
+
+  // Replay balls the client missed while disconnected.
+  const { rows } = await pool.query(
+    `SELECT * FROM balls
+     WHERE match_id = $1 AND seq > $2
+     ORDER BY seq ASC
+     LIMIT 300`,
+    [matchId, since]
+  );
+
+  if (ws.readyState !== 1) return;
+
+  for (const row of rows) {
+    ws.send(JSON.stringify({ type: 'ball', ...ballJson(row, meta) }));
+    ws.lastSeq = Math.max(ws.lastSeq, Number(row.seq));
+  }
+
+  ws.send(JSON.stringify({
+    type: 'resync',
+    matchId,
+    latestSeq: match.last_seq,
+  }));
+
+  if (!silent) {
+    console.log(`Subscribed ${matchId} from seq ${since} (${rows.length} replayed)`);
+  }
+}
+
+function eachClient(matchId, fn) {
   if (!wss) return;
-
   for (const ws of wss.clients) {
-    if (
-      ws.readyState === 1 &&
-      ws.matchId === ball.match_id
-    ) {
-      // Buffer balls while replay is in progress.
-      if (ws.isReplaying) {
-        ws.pendingBalls.push(ball);
-        continue;
-      }
-
-      // Prevent duplicate or older sequence numbers.
-      if (ball.seq <= ws.lastSentSeq) {
-        continue;
-      }
-
-      ws.send(JSON.stringify({
-        type: 'ball',
-        matchId: ball.match_id,
-        ball,
-      }));
-
-      ws.lastSentSeq = ball.seq;
+    if (ws.readyState === 1 && ws.matchId === matchId) {
+      fn(ws);
     }
   }
 }
-export function broadcastChat(message) {
-  if (!wss) return;
 
-  for (const ws of wss.clients) {
-    if (
-      ws.readyState === 1 &&
-      ws.matchId === message.match_id
-    ) {
-      ws.send(JSON.stringify({
-        type: 'chat',
-        matchId: message.match_id,
-        message,
-      }));
-    }
-  }
+export function broadcastBall(ball) {
+  // `ball` is already a serialized camelCase ball payload.
+  eachClient(ball.matchId, (ws) => {
+    if (ball.seq <= ws.lastSeq) return;
+    ws.send(JSON.stringify({ type: 'ball', ...ball }));
+    ws.lastSeq = ball.seq;
+  });
+}
+
+export function broadcastChat(message) {
+  eachClient(message.matchId, (ws) => {
+    ws.send(JSON.stringify({ type: 'chat', message }));
+  });
+}
+
+export function broadcastLeaderboard(matchId, leaderboard) {
+  eachClient(matchId, (ws) => {
+    ws.send(JSON.stringify({ type: 'leaderboard', leaderboard }));
+  });
+}
+
+export function broadcastOverScored(matchId) {
+  eachClient(matchId, (ws) => {
+    ws.send(JSON.stringify({ type: 'over_scored', matchId }));
+  });
+}
+
+export function broadcastInningsSummary(matchId, summary) {
+  eachClient(matchId, (ws) => {
+    ws.send(JSON.stringify({ type: 'innings_summary', matchId, ...summary }));
+  });
+}
+
+export function broadcastMatchEnd(matchId, result) {
+  eachClient(matchId, (ws) => {
+    ws.send(JSON.stringify({ type: 'match_end', matchId, ...result }));
+  });
+}
+
+export function broadcastAiCommentary(matchId, seq, text) {
+  eachClient(matchId, (ws) => {
+    ws.send(JSON.stringify({ type: 'ai_commentary', matchId, seq, text }));
+  });
 }
