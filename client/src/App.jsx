@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import './App.css';
 
-const API = 'http://localhost:3000';
-const WS_URL = 'ws://localhost:3000/ws';
+// Dev server (:5173) talks to the local backend; production builds use
+// the same origin they're served from, so the deployed site works on
+// any domain (and phones) without hardcoded hosts.
+const API =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? 'http://localhost:3000' : window.location.origin);
+const WS_URL = `${API.replace(/^http/, 'ws')}/ws`;
 
 function authHeaders() {
   const token = localStorage.getItem('token');
