@@ -93,37 +93,56 @@ function App() {
     loadMatchData();
   }, [selectedMatchId]);
 
+  // Load recent deliveries over REST (used on match change and resync).
+  async function loadBalls() {
+    try {
+      const response = await fetch(
+        `${API}/api/matches/${selectedMatchId}/balls?tail=200`
+      );
+      const data = await response.json();
+
+      if (response.ok) {
+        setBalls(data.balls);
+      }
+    } catch (error) {
+      console.error('Failed to load balls:', error);
+    }
+  }
+
   useEffect(() => {
-    const ws = new WebSocket(WS_URL);
+    loadBalls();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMatchId]);
+
+  useEffect(() => {
+    const ws = new WebSocket(`${WS_URL}?matchId=${selectedMatchId}&since=0`);
 
     ws.onopen = () => {
       setConnection('Live');
-      ws.send(JSON.stringify({
-        type: 'subscribe',
-        matchId: selectedMatchId,
-        afterSeq: 0,
-      }));
     };
 
     ws.onmessage = (event) => {
       const data = JSON.parse(event.data);
 
-      if (data.type === 'replay') {
-        setBalls(data.balls);
-      }
-
+      // The server sends ball fields flat on the message.
       if (data.type === 'ball') {
+        const ball = data.ball ?? data;
+
         setBalls((previous) => {
           const exists = previous.some(
-            (item) => item.seq === data.ball.seq
+            (item) => item.seq === ball.seq
           );
 
           if (exists) return previous;
 
-          return [...previous, data.ball].sort(
+          return [...previous, ball].sort(
             (a, b) => a.seq - b.seq
           );
         });
+      }
+
+      if (data.type === 'resync') {
+        loadBalls();
       }
 
       if (data.type === 'chat') {
@@ -143,6 +162,7 @@ function App() {
     ws.onerror = () => setConnection('Connection error');
 
     return () => ws.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedMatchId]);
 
   const currentInnings = balls.length

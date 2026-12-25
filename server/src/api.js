@@ -70,6 +70,13 @@ export function ballJson(row, meta) {
     commentary: row.commentary,
     aiCommentary: row.commentary,
     createdAt: row.created_at,
+    // Snake_case aliases keep the legacy React client working.
+    match_id: row.match_id,
+    runs_bat: runsBat,
+    is_legal: !!row.is_legal,
+    ball_in_over: Number(row.ball_in_over),
+    extra_type: row.extra_type,
+    wicket_type: row.wicket_type,
   };
 }
 
