@@ -6,6 +6,11 @@ import {
   ballJson,
   getLeaderboard,
 } from './api.js';
+import {
+  clusterEnabled,
+  initEventSubscriber,
+  publishEvent,
+} from './redis.js';
 
 let wss;
 
@@ -50,6 +55,10 @@ export function initializeRealtime(server) {
   });
 
   console.log('WebSocket server ready at /ws');
+
+  // In cluster mode every instance subscribes to the Redis event bus
+  // and fans events out to its own connected clients.
+  initEventSubscriber(routeEvent);
 }
 
 async function subscribe(ws, matchId, since, silent = false) {
@@ -108,47 +117,66 @@ function eachClient(matchId, fn) {
   }
 }
 
+function matchIdFor(event) {
+  switch (event.type) {
+    case 'chat':
+      return event.message?.matchId;
+    default:
+      return event.matchId;
+  }
+}
+
+// Deliver an already-shaped WS payload to this instance's clients.
+function routeEvent(event) {
+  const matchId = matchIdFor(event);
+  if (!matchId) return;
+
+  eachClient(matchId, (ws) => {
+    if (event.type === 'ball' && event.seq <= ws.lastSeq) return;
+    ws.send(JSON.stringify(event));
+    if (event.type === 'ball') ws.lastSeq = event.seq;
+  });
+}
+
+// Fan an event out to every connected fan — across all server
+// instances when Redis is configured, locally otherwise.
+function emit(event) {
+  if (clusterEnabled) {
+    publishEvent(event).catch((error) => {
+      console.error('Redis publish failed, using local delivery:', error.message);
+      routeEvent(event);
+    });
+    return;
+  }
+
+  routeEvent(event);
+}
+
 export function broadcastBall(ball) {
   // `ball` is already a serialized camelCase ball payload.
-  eachClient(ball.matchId, (ws) => {
-    if (ball.seq <= ws.lastSeq) return;
-    ws.send(JSON.stringify({ type: 'ball', ...ball }));
-    ws.lastSeq = ball.seq;
-  });
+  emit({ type: 'ball', ...ball });
 }
 
 export function broadcastChat(message) {
-  eachClient(message.matchId, (ws) => {
-    ws.send(JSON.stringify({ type: 'chat', message }));
-  });
+  emit({ type: 'chat', message });
 }
 
 export function broadcastLeaderboard(matchId, leaderboard) {
-  eachClient(matchId, (ws) => {
-    ws.send(JSON.stringify({ type: 'leaderboard', leaderboard }));
-  });
+  emit({ type: 'leaderboard', matchId, leaderboard });
 }
 
 export function broadcastOverScored(matchId) {
-  eachClient(matchId, (ws) => {
-    ws.send(JSON.stringify({ type: 'over_scored', matchId }));
-  });
+  emit({ type: 'over_scored', matchId });
 }
 
 export function broadcastInningsSummary(matchId, summary) {
-  eachClient(matchId, (ws) => {
-    ws.send(JSON.stringify({ type: 'innings_summary', matchId, ...summary }));
-  });
+  emit({ type: 'innings_summary', matchId, ...summary });
 }
 
 export function broadcastMatchEnd(matchId, result) {
-  eachClient(matchId, (ws) => {
-    ws.send(JSON.stringify({ type: 'match_end', matchId, ...result }));
-  });
+  emit({ type: 'match_end', matchId, ...result });
 }
 
 export function broadcastAiCommentary(matchId, seq, text) {
-  eachClient(matchId, (ws) => {
-    ws.send(JSON.stringify({ type: 'ai_commentary', matchId, seq, text }));
-  });
+  emit({ type: 'ai_commentary', matchId, seq, text });
 }

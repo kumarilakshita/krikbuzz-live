@@ -11,7 +11,9 @@ import { authRouter, seedAdmin } from './auth.js';
 import {
   simulatorRouter,
   startAutomaticCycles,
+  stopAutomaticCycles,
 } from './simulator.js';
+import { initSimulationCluster } from './cluster.js';
 import { predictionsRouter } from './predictions.js';
 import { initializeRealtime } from './realtime.js';
 import { chatRouter } from './chat.js';
@@ -90,7 +92,13 @@ function listenWithRetry(attempt = 0) {
 
 initializeRealtime(server);
 
-// Start the automatic 7-cycle cricket simulation.
-await startAutomaticCycles();
+// With REDIS_URL set, only the elected leader instance runs the ball
+// simulators; every instance still serves the API and WebSocket hub
+// (events arrive via Redis pub/sub). Without Redis this boots the
+// simulators directly, exactly as a single-instance deployment.
+await initSimulationCluster({
+  onGain: () => startAutomaticCycles(),
+  onLoss: () => stopAutomaticCycles(),
+});
 
 listenWithRetry();

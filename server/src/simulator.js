@@ -12,6 +12,7 @@ import { scoreCompletedOver } from './predictions.js';
 import { getLeaderboard, ballJson, oversText } from './api.js';
 import { notifyMatch } from './push.js';
 import { maybeGenerateCommentary } from './commentary.js';
+import { isSimulationLeader } from './cluster.js';
 
 export const simulatorRouter = Router();
 
@@ -397,6 +398,12 @@ class BallSimulator {
   async tick() {
     if (!this.running) return;
 
+    // In cluster mode only the elected leader writes balls.
+    if (!isSimulationLeader()) {
+      this.stop();
+      return;
+    }
+
     try {
       const ball = await this.generateBall();
       this.consecutiveErrors = 0;
@@ -615,12 +622,6 @@ class BallSimulator {
 
   async generateBall() {
     const client = await pool.connect();
-
-    // Neon drops idle connections; without a listener a reset on this
-    // checked-out client would crash the whole process.
-    client.on('error', (error) => {
-      console.error('DB client error:', error.message);
-    });
 
     try {
       await client.query('BEGIN');
@@ -916,6 +917,24 @@ async function createAndStartMatch(cycleInfo) {
 
 let cyclesBooted = false;
 
+// Stop every local simulator and allow cycles to boot again — used when
+// this instance loses cluster leadership.
+export function stopAutomaticCycles() {
+  cyclesBooted = false;
+
+  for (const simulator of simulators.values()) {
+    simulator.stop();
+  }
+
+  simulators.clear();
+
+  for (const timer of automaticTimers.values()) {
+    clearTimeout(timer);
+  }
+
+  automaticTimers.clear();
+}
+
 export async function startAutomaticCycles() {
   // Guard against overlapping boots (e.g. rapid restarts) creating
   // duplicate sets of matches.
@@ -1023,6 +1042,14 @@ simulatorRouter.post(
   async (req, res) => {
     const matchId = req.params.id;
     const action = req.body?.action ?? 'start';
+
+    // Only the simulation leader may write balls, otherwise two
+    // instances would double-generate deliveries for the same match.
+    if (!isSimulationLeader()) {
+      return res.status(409).json({
+        error: 'This instance is not the simulation leader',
+      });
+    }
 
     try {
       const match = await pool.query(

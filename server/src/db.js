@@ -24,6 +24,16 @@ pool.on('error', (err) => {
   console.error('Unexpected idle client error:', err.message);
 });
 
+// Checked-out clients need their own error listener too (Neon drops
+// idle connections). Attach once per physical client — 'connect' fires
+// only when the pool creates a new client, so listeners don't pile up
+// on reused connections.
+pool.on('connect', (client) => {
+  client.on('error', (err) => {
+    console.error('DB client error:', err.message);
+  });
+});
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function initDb() {

@@ -9,9 +9,10 @@ from a single Node.js process, so it deploys as one service.
 
 - **Backend**: Node.js + Express + `pg` (PostgreSQL/Neon) + `ws` (WebSocket)
 - **Auth**: JWT + bcrypt
-- **AI**: Groq (`/api/matches/:id/ask`)
+- **AI**: Groq (`/api/matches/:id/ask`, per-ball commentary)
 - **Push**: Web Push (VAPID) for wicket/innings/match alerts
-- **Frontend**: vanilla JS PWA in `public/` (installable, offline cache)
+- **Frontend**: React + Vite PWA in `client/` (built to `client/dist`,
+  served by Express; installable, offline cache)
 
 ## Features
 
@@ -39,6 +40,20 @@ Open http://localhost:3000 — the API and the PWA are served together.
 Optional: set `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` /
 `VAPID_SUBJECT` to enable push notifications
 (`npx web-push generate-vapid-keys`).
+
+## Scaling with Redis (optional)
+
+Set `REDIS_URL` (e.g. `redis://localhost:6379` or a hosted Redis) to run
+multiple instances behind a load balancer:
+
+- **WebSocket fan-out**: ball/chat/leaderboard events are published to a
+  Redis channel; every instance delivers them to its own connected
+  clients, so a fan stays live whichever instance they land on.
+- **Single writer**: a Redis lock elects one instance to run the ball
+  simulators, so balls are never generated twice. If the leader dies,
+  another instance takes over within ~10 seconds.
+
+Without `REDIS_URL` the server runs exactly as a single instance.
 
 ## API highlights
 
