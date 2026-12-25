@@ -471,6 +471,11 @@ function connectWS() {
       addSummaryItem(msg);
       refreshMatch();
       loadScorecard();
+    } else if (msg.type === 'match_end') {
+      addMatchEndItem(msg);
+      refreshMatch();
+      loadScorecard();
+      refreshMatchesList();
     }
   };
   ws.onclose = () => {
@@ -498,6 +503,7 @@ async function selectMatch(matchId) {
     state.ws = null;
   }
   state.matchId = matchId;
+  if (els.matchSelect) els.matchSelect.value = matchId;
   state.lastSeq = Number(localStorage.getItem(`kb_lastSeq_${state.matchId}`) || 0);
   els.feed.innerHTML = '';
   els.feedEmpty.style.display = '';
@@ -534,6 +540,41 @@ async function loadMatches() {
     setBadge('offline', 'offline');
   }
 }
+
+// Periodically refresh the match list so newly started matches appear and
+// finished ones are swapped out automatically — the site never goes idle.
+async function refreshMatchesList() {
+  try {
+    const data = await api('/api/matches');
+    const matches = data.matches || [];
+    if (!matches.length) return;
+
+    const ids = new Set(matches.map((m) => m.id));
+    const current = els.matchSelect.value || state.matchId;
+
+    // Rebuild options, preserving the current selection when possible.
+    els.matchSelect.innerHTML = '';
+    for (const match of matches) {
+      const opt = document.createElement('option');
+      opt.value = match.id;
+      opt.textContent = match.name;
+      els.matchSelect.appendChild(opt);
+    }
+    els.matchSelect.value = ids.has(current) ? current : matches[0].id;
+
+    if (!ids.has(state.matchId)) {
+      await selectMatch(matches[0].id);
+    } else {
+      // Same match: quietly refresh scoreboard/status.
+      refreshMatch();
+    }
+  } catch {
+    // transient API errors are non-fatal
+  }
+}
+
+setInterval(refreshMatchesList, 20000);
+setInterval(refreshMatch, 30000);
 
 els.authForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -613,6 +654,17 @@ function addSummaryItem(data) {
     <div class="feed-top"><span>Innings ${data.innings} summary</span><span>${escapeHtml(data.score || '')}</span></div>
     <div class="feed-text">${escapeHtml(data.summary || '')}</div>
     <div class="ai">${(data.highlights || []).map((h) => escapeHtml(h)).join(' • ')}</div>`;
+  els.feed.prepend(li);
+  while (els.feed.children.length > 80) els.feed.lastElementChild.remove();
+}
+
+function addMatchEndItem(data) {
+  els.feedEmpty.style.display = 'none';
+  const li = document.createElement('li');
+  li.className = 'feed-item six fresh';
+  li.innerHTML = `
+    <div class="feed-top"><span>Full time</span><span>${escapeHtml(data.winner || '')}</span></div>
+    <div class="feed-text">${escapeHtml(data.summary || 'Match completed.')}</div>`;
   els.feed.prepend(li);
   while (els.feed.children.length > 80) els.feed.lastElementChild.remove();
 }

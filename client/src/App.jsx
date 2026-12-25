@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './App.css';
 
 const API = 'http://localhost:3000';
@@ -48,6 +48,12 @@ function App() {
       .catch(() => localStorage.removeItem('token'));
   }, []);
 
+  const selectedRef = useRef(selectedMatchId);
+  useEffect(() => {
+    selectedRef.current = selectedMatchId;
+  }, [selectedMatchId]);
+
+  // Poll the match list so finished matches are swapped for live ones.
   useEffect(() => {
     async function fetchMatches() {
       try {
@@ -55,7 +61,15 @@ function App() {
         const data = await response.json();
 
         if (response.ok) {
-          setMatches(data.matches);
+          const list = data.matches;
+          setMatches(list);
+
+          if (
+            list.length > 0 &&
+            !list.some((match) => match.id === selectedRef.current)
+          ) {
+            selectMatch(list[0].id);
+          }
         }
       } catch (error) {
         console.error('Failed to fetch matches:', error);
@@ -63,6 +77,9 @@ function App() {
     }
 
     fetchMatches();
+    const timer = setInterval(fetchMatches, 20000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Load chat history and leaderboard whenever the match changes.
