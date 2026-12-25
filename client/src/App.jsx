@@ -158,6 +158,16 @@ function App() {
         });
       }
 
+      if (data.type === 'ai_commentary') {
+        setBalls((previous) =>
+          previous.map((ball) =>
+            ball.seq === data.seq
+              ? { ...ball, commentary: data.text }
+              : ball
+          )
+        );
+      }
+
       if (data.type === 'resync') {
         loadBalls();
       }

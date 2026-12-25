@@ -11,11 +11,20 @@ import {
 import { scoreCompletedOver } from './predictions.js';
 import { getLeaderboard, ballJson, oversText } from './api.js';
 import { notifyMatch } from './push.js';
+import { maybeGenerateCommentary } from './commentary.js';
 
 export const simulatorRouter = Router();
 
 const simulators = new Map();
 const automaticTimers = new Map();
+
+// A ball is delivered at least every ~2.5s, well inside the 3s budget.
+const BALL_DELAY_MS = 2500;
+const OVER_DELAY_MS = 2500;
+
+// The spec requires an always-live demo match with this exact id.
+export const DEMO_MATCH_ID = 'demo';
+const demoInfo = () => cycles[0];
 
 const cycles = [
   {
@@ -365,7 +374,7 @@ class BallSimulator {
   start() {
     if (this.running) return;
     this.running = true;
-    this.schedule(3000);
+    this.schedule(BALL_DELAY_MS);
   }
 
   stop() {
@@ -459,7 +468,7 @@ class BallSimulator {
         return;
       }
 
-      this.schedule(overComplete ? 10000 : 3000);
+      this.schedule(overComplete ? OVER_DELAY_MS : BALL_DELAY_MS);
     } catch (error) {
       console.error('Simulator error:', error);
       this.stop();
@@ -493,10 +502,47 @@ class BallSimulator {
         [this.matchId, innings]
       );
 
+      const { rows: bestBowler } = await pool.query(
+        `SELECT bowler AS name,
+                COUNT(*) FILTER (
+                  WHERE wicket AND (wicket_type IS NULL OR wicket_type <> 'run_out')
+                )::int AS wickets,
+                COALESCE(SUM(runs_bat + extras), 0)::int AS runs_conceded,
+                COUNT(*) FILTER (WHERE is_legal)::int AS balls
+         FROM balls
+         WHERE match_id = $1 AND innings = $2
+         GROUP BY bowler
+         HAVING COUNT(*) FILTER (WHERE is_legal) > 0
+         ORDER BY wickets DESC, runs_conceded ASC
+         LIMIT 1`,
+        [this.matchId, innings]
+      );
+
+      const { rows: extras } = await pool.query(
+        `SELECT COUNT(*) FILTER (WHERE runs_bat = 4)::int AS fours,
+                COUNT(*) FILTER (WHERE runs_bat = 6)::int AS sixes,
+                COUNT(*) FILTER (WHERE wicket)::int AS wickets
+         FROM balls
+         WHERE match_id = $1 AND innings = $2`,
+        [this.matchId, innings]
+      );
+
       const highlights = [];
       if (top[0]) {
         highlights.push(`${top[0].name} top scored ${top[0].runs}`);
       }
+      const bb = bestBowler[0];
+      if (bb && bb.wickets > 0) {
+        const overs = (bb.balls / 6).toFixed(1);
+        highlights.push(
+          `${bb.name} took ${bb.wickets}/${bb.runs_conceded} in ${overs} overs`
+        );
+      }
+      const ex = extras[0] || {};
+      highlights.push(
+        `${ex.fours || 0} fours, ${ex.sixes || 0} sixes, ` +
+        `${ex.wickets || 0} wickets in the innings`
+      );
 
       const summary =
         `${battingTeam} reached ${inn.runs}/${inn.wickets} ` +
@@ -694,6 +740,7 @@ class BallSimulator {
 
       const serialized = ballJson(rows[0], this.meta);
       broadcastBall(serialized);
+      maybeGenerateCommentary(this.matchId, serialized);
 
       if (wicket) {
         notifyMatch(this.matchId, {
@@ -849,7 +896,14 @@ async function createAndStartMatch(cycleInfo) {
   simulator.start();
 }
 
+let cyclesBooted = false;
+
 export async function startAutomaticCycles() {
+  // Guard against overlapping boots (e.g. rapid restarts) creating
+  // duplicate sets of matches.
+  if (cyclesBooted) return;
+  cyclesBooted = true;
+
   // Stop previously registered timers/simulators to avoid duplicates.
   for (const simulator of simulators.values()) {
     simulator.stop();
@@ -869,12 +923,78 @@ export async function startAutomaticCycles() {
     `UPDATE matches SET status = 'completed' WHERE status = 'live'`
   );
 
-  // Start five matches at the same time.
+  // Start five matches at the same time, skipping any fixture that is
+  // somehow already live (guards against overlapping boots).
+  const { rows: alreadyLive } = await pool.query(
+    `SELECT team1, team2 FROM matches WHERE status = 'live'`
+  );
+  const livePairs = new Set(
+    alreadyLive.map((m) => `${m.team1}|${m.team2}`)
+  );
+
   for (let index = 0; index < 5; index += 1) {
     const cycleInfo = cycles[index];
+    const pair = `${cycleInfo.teamA}|${cycleInfo.teamB}`;
+
+    if (livePairs.has(pair)) continue;
 
     await createAndStartMatch(cycleInfo);
   }
+
+  // The spec requires an always-live match with id 'demo'.
+  await startDemoMatch();
+}
+
+// (Re)starts the permanent 'demo' match. Old balls and predictions are
+// wiped so scoreboards stay correct; last_seq keeps climbing so WebSocket
+// sequence numbers never go backwards.
+async function startDemoMatch() {
+  const info = demoInfo();
+  const matchName = `${info.teamA} vs ${info.teamB}`;
+
+  await pool.query('DELETE FROM balls WHERE match_id = $1', [
+    DEMO_MATCH_ID,
+  ]);
+  await pool.query('DELETE FROM predictions WHERE match_id = $1', [
+    DEMO_MATCH_ID,
+  ]);
+
+  await pool.query(
+    `INSERT INTO matches (id, name, status, last_seq, team1, team2)
+     VALUES ($1, $2, 'live', 0, $3, $4)
+     ON CONFLICT (id) DO UPDATE
+       SET status = 'live', name = $2, team1 = $3, team2 = $4`,
+    [DEMO_MATCH_ID, matchName, info.teamA, info.teamB]
+  );
+
+  console.log(`Starting LIVE demo match: ${matchName}`);
+
+  const meta = {
+    team1: info.teamA,
+    team2: info.teamB,
+    cycle: info.cycle,
+  };
+
+  const simulator = new BallSimulator(
+    DEMO_MATCH_ID,
+    info,
+    meta,
+    () => {
+      simulators.delete(DEMO_MATCH_ID);
+
+      const timer = setTimeout(() => {
+        automaticTimers.delete(DEMO_MATCH_ID);
+        startDemoMatch().catch((error) => {
+          console.error('Failed to restart demo match:', error);
+        });
+      }, 5000);
+
+      automaticTimers.set(DEMO_MATCH_ID, timer);
+    }
+  );
+
+  simulators.set(DEMO_MATCH_ID, simulator);
+  simulator.start();
 }
 
 // Admin-only simulator control endpoint.

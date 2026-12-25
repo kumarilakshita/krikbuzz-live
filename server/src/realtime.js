@@ -90,6 +90,15 @@ async function subscribe(ws, matchId, since, silent = false) {
   }
 }
 
+export function clientCount(matchId) {
+  if (!wss) return 0;
+  let count = 0;
+  for (const ws of wss.clients) {
+    if (ws.readyState === 1 && ws.matchId === matchId) count += 1;
+  }
+  return count;
+}
+
 function eachClient(matchId, fn) {
   if (!wss) return;
   for (const ws of wss.clients) {
