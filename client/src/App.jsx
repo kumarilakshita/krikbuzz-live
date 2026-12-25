@@ -14,7 +14,9 @@ const BUCKETS = ['0-5', '6-10', '11+'];
 function App() {
   const [balls, setBalls] = useState([]);
   const [matches, setMatches] = useState([]);
-  const [selectedMatchId, setSelectedMatchId] = useState('demo');
+  const [selectedMatchId, setSelectedMatchId] = useState(
+    () => localStorage.getItem('kb_match') || 'demo'
+  );
   const [connection, setConnection] = useState('Connecting');
   const [chatMessages, setChatMessages] = useState([]);
   const [chatText, setChatText] = useState('');
@@ -344,6 +346,7 @@ function App() {
     'Loading match...';
 
   function selectMatch(matchId) {
+    localStorage.setItem('kb_match', matchId);
     setSelectedMatchId(matchId);
     setBalls([]);
     setChatMessages([]);

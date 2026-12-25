@@ -399,6 +399,7 @@ class BallSimulator {
 
     try {
       const ball = await this.generateBall();
+      this.consecutiveErrors = 0;
 
       if (ball) {
         console.log(
@@ -471,7 +472,18 @@ class BallSimulator {
       this.schedule(overComplete ? OVER_DELAY_MS : BALL_DELAY_MS);
     } catch (error) {
       console.error('Simulator error:', error);
-      this.stop();
+
+      // Transient failures (e.g. the database dropping an idle
+      // connection) shouldn't permanently kill a live match — retry a
+      // few times before giving up.
+      this.consecutiveErrors = (this.consecutiveErrors || 0) + 1;
+
+      if (this.consecutiveErrors >= 12) {
+        this.stop();
+        return;
+      }
+
+      this.schedule(5000);
     }
   }
 
@@ -603,6 +615,12 @@ class BallSimulator {
 
   async generateBall() {
     const client = await pool.connect();
+
+    // Neon drops idle connections; without a listener a reset on this
+    // checked-out client would crash the whole process.
+    client.on('error', (error) => {
+      console.error('DB client error:', error.message);
+    });
 
     try {
       await client.query('BEGIN');
