@@ -9,6 +9,8 @@ function authHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+const BUCKETS = ['0-5', '6-10', '11+'];
+
 function App() {
   const [balls, setBalls] = useState([]);
   const [matches, setMatches] = useState([]);
@@ -24,13 +26,15 @@ function App() {
   const [authPassword, setAuthPassword] = useState('');
   const [authStatus, setAuthStatus] = useState('');
   const [leaderboard, setLeaderboard] = useState([]);
-  const [predInnings, setPredInnings] = useState(1);
-  const [predOver, setPredOver] = useState(1);
   const [predBucket, setPredBucket] = useState('0-5');
   const [predStatus, setPredStatus] = useState('');
   const [askQuestion, setAskQuestion] = useState('');
   const [askAnswer, setAskAnswer] = useState('');
   const [askStatus, setAskStatus] = useState('');
+  const [matchDetail, setMatchDetail] = useState(null);
+  const [scorecard, setScorecard] = useState(null);
+  const [matchEnd, setMatchEnd] = useState(null);
+  const [feedPaused, setFeedPaused] = useState(false);
 
   // Restore session from stored token.
   useEffect(() => {
@@ -82,6 +86,29 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Scoreboard detail + scorecard, refreshed on an interval.
+  async function loadMatchDetail() {
+    if (!selectedMatchId) return;
+
+    try {
+      const [detailResponse, cardResponse] = await Promise.all([
+        fetch(`${API}/api/matches/${selectedMatchId}`),
+        fetch(`${API}/api/matches/${selectedMatchId}/scorecard`),
+      ]);
+
+      if (detailResponse.ok) {
+        setMatchDetail(await detailResponse.json());
+      }
+
+      if (cardResponse.ok) {
+        const data = await cardResponse.json();
+        setScorecard(data.scorecard);
+      }
+    } catch (error) {
+      console.error('Failed to load match detail:', error);
+    }
+  }
+
   // Load chat history and leaderboard whenever the match changes.
   useEffect(() => {
     if (!selectedMatchId) return;
@@ -107,7 +134,11 @@ function App() {
       }
     }
 
+    loadMatchDetail();
     loadMatchData();
+    const timer = setInterval(loadMatchDetail, 15000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedMatchId]);
 
   // Load recent deliveries over REST (used on match change and resync).
@@ -170,6 +201,7 @@ function App() {
 
       if (data.type === 'resync') {
         loadBalls();
+        loadMatchDetail();
       }
 
       if (data.type === 'chat') {
@@ -182,6 +214,19 @@ function App() {
 
           return [...previous, data.message];
         });
+      }
+
+      if (data.type === 'leaderboard') {
+        setLeaderboard(data.leaderboard || []);
+      }
+
+      if (data.type === 'over_scored' || data.type === 'innings_summary') {
+        loadMatchDetail();
+      }
+
+      if (data.type === 'match_end') {
+        setMatchEnd(data);
+        loadMatchDetail();
       }
     };
 
@@ -238,7 +283,17 @@ function App() {
 
   const recentBalls = inningsBalls.slice(-12).reverse();
 
-  const latestCommentary = inningsBalls.slice(-8).reverse();
+  const latestCommentary = feedPaused
+    ? []
+    : inningsBalls.slice(-8).reverse();
+
+  const scoreboard = matchDetail?.scoreboard;
+  const nextOver = matchDetail?.nextOver;
+  const matchStatus = matchDetail?.match?.status || 'live';
+  const matchName =
+    matchDetail?.match?.name ||
+    matches.find((match) => match.id === selectedMatchId)?.name ||
+    'Loading match...';
 
   function selectMatch(matchId) {
     setSelectedMatchId(matchId);
@@ -248,6 +303,10 @@ function App() {
     setAskAnswer('');
     setAskStatus('');
     setPredStatus('');
+    setMatchDetail(null);
+    setScorecard(null);
+    setMatchEnd(null);
+    setFeedPaused(false);
   }
 
   function logout() {
@@ -372,9 +431,14 @@ function App() {
     }
   }
 
-  async function submitPrediction() {
+  async function submitPrediction(bucket) {
     if (!user) {
       setPredStatus('Please log in to predict.');
+      return;
+    }
+
+    if (!nextOver) {
+      setPredStatus('No open over to predict right now.');
       return;
     }
 
@@ -390,9 +454,9 @@ function App() {
             ...authHeaders(),
           },
           body: JSON.stringify({
-            innings: predInnings,
-            over: predOver,
-            bucket: predBucket,
+            innings: nextOver.innings,
+            over: nextOver.over,
+            bucket,
           }),
         }
       );
@@ -404,7 +468,7 @@ function App() {
         return;
       }
 
-      setPredStatus('Prediction locked in!');
+      setPredStatus(`Locked in: ${bucket} runs for over ${nextOver.over}!`);
 
       const boardResponse = await fetch(
         `${API}/api/matches/${selectedMatchId}/leaderboard`
@@ -477,34 +541,47 @@ function App() {
 
   return (
     <div className="app">
-      <header className="navbar">
+      <header className="topbar">
         <div className="brand">
-          <span className="brand-icon">🏏</span>
-          <span>KrikBuzz<span className="brand-live"> LIVE</span></span>
+          <span className="brand-mark">KB</span>
+          <span className="brand-name">
+            Krikbuzz<span className="brand-tag">Live</span>
+          </span>
         </div>
 
-        <div className="nav-right">
+        <div className="topbar-right">
           {user ? (
-            <div className="nav-user">
-              <span className="nav-user-name">{user.name}</span>
-              <button className="nav-logout" onClick={logout}>
+            <div className="user-chip">
+              <span className="user-avatar">
+                {user.name?.[0]?.toUpperCase() || 'F'}
+              </span>
+              <span className="user-name">{user.name}</span>
+              <button className="ghost-btn" onClick={logout}>
                 Log out
               </button>
             </div>
-          ) : null}
+          ) : (
+            <button
+              className="ghost-btn"
+              onClick={() => document.getElementById('auth-card')?.scrollIntoView({ behavior: 'smooth' })}
+            >
+              Sign in
+            </button>
+          )}
 
-          <div className="nav-status">
-            <span className={`status-dot ${connection === 'Live' ? 'active' : ''}`}></span>
+          <div className={`conn-pill ${connection === 'Live' ? 'is-live' : ''}`}>
+            <span className="conn-dot"></span>
             {connection}
           </div>
         </div>
       </header>
 
-      <main className="dashboard">
+      <main className="page">
         {!user && (
-          <section className="panel auth-panel">
-            <div className="section-heading">
-              <h2>{authMode === 'login' ? 'Fan Login' : 'Create Fan Account'}</h2>
+          <section className="card auth-card" id="auth-card">
+            <div className="card-head">
+              <h2>{authMode === 'login' ? 'Welcome back' : 'Join the crowd'}</h2>
+              <span className="card-sub">Free fan account</span>
             </div>
 
             {authMode === 'signup' && (
@@ -530,268 +607,288 @@ function App() {
               onChange={(event) => setAuthPassword(event.target.value)}
             />
 
-            <button onClick={handleAuth}>
-              {authMode === 'login' ? 'Login' : 'Sign Up'}
+            <button className="primary-btn" onClick={handleAuth}>
+              {authMode === 'login' ? 'Log in' : 'Create account'}
             </button>
 
-            <p>
+            <p className="auth-switch">
               {authMode === 'login'
-                ? "Don't have an account? "
+                ? "New here? "
                 : 'Already have an account? '}
-
               <button
+                className="link-btn"
                 onClick={() => {
                   setAuthMode(authMode === 'login' ? 'signup' : 'login');
                   setAuthStatus('');
                 }}
               >
-                {authMode === 'login' ? 'Sign Up' : 'Login'}
+                {authMode === 'login' ? 'Sign up' : 'Log in'}
               </button>
             </p>
 
-            {authStatus && <p className="chat-status">{authStatus}</p>}
+            {authStatus && <p className="form-status">{authStatus}</p>}
           </section>
         )}
 
-        <section className="panel">
-          <div className="section-heading">
-            <h2>Select Match</h2>
-          </div>
-
-          <select
-            value={selectedMatchId}
-            onChange={(event) => selectMatch(event.target.value)}
-          >
-            {matches.map((match) => (
-              <option key={match.id} value={match.id}>
-                {match.name} ({match.status})
-              </option>
-            ))}
-          </select>
-        </section>
-
-        <section className="match-heading">
-          <div className="live-label">
-            <span className="live-pulse"></span>
-            LIVE MATCH
-          </div>
-
-          <h1>{matches.find((match) => match.id === selectedMatchId)?.name || 'Loading match...'}</h1>
-          <p>Live cricket updates · Ball by ball</p>
-          {user?.role === 'admin' && (
-            <button className="start-match-btn" onClick={startMatch}>
-              Start Match
+        <nav className="match-rail" aria-label="Matches">
+          {matches.map((match) => (
+            <button
+              key={match.id}
+              className={`match-pill ${match.id === selectedMatchId ? 'active' : ''}`}
+              onClick={() => selectMatch(match.id)}
+            >
+              <span className="pill-teams">{match.name}</span>
+              <span className="pill-status">{match.status}</span>
             </button>
-          )}
-        </section>
+          ))}
+        </nav>
 
-        <section className="score-card">
-          <div className="innings-label">
-            INNINGS {currentInnings}
+        {matchEnd && matchEnd.matchId === selectedMatchId && (
+          <div className="match-end-banner">
+            <strong>Full time</strong> — {matchEnd.summary}
           </div>
+        )}
 
-          <div className="score">
-            {totalRuns}<span className="score-divider">/</span>{totalWickets}
-          </div>
-
-          <div className="overs">
-            Overs <strong>{overs}</strong>
-          </div>
-
-          {allInningsScores
-            .filter((inn) => inn.innings !== currentInnings)
-            .map((inn) => (
-              <div className="prev-innings" key={inn.innings}>
-                Inn {inn.innings}: {inn.runs}/{inn.wickets} ({inn.overs} ov)
-              </div>
-            ))}
-
-          <div className="score-details">
-            <div>
-              <span>RUNS</span>
-              <strong>{totalRuns}</strong>
+        <section className="scoreboard">
+          <div className="sb-top">
+            <div className="sb-live">
+              <span className="sb-dot"></span>
+              {matchStatus === 'live' ? 'LIVE' : matchStatus.toUpperCase()}
             </div>
-
-            <div>
-              <span>WICKETS</span>
-              <strong>{totalWickets}</strong>
-            </div>
-
-            <div>
-              <span>LEGAL BALLS</span>
-              <strong>{legalBalls}</strong>
-            </div>
-          </div>
-        </section>
-
-        <section className="panel">
-          <div className="section-heading">
-            <h2>Recent Deliveries</h2>
-            <span className="subheading">LATEST BALLS</span>
-          </div>
-
-          <div className="balls">
-            {recentBalls.length === 0 ? (
-              <p className="empty">Waiting for the first ball...</p>
-            ) : (
-              recentBalls.map((ball) => (
-                <div
-                  className={`ball ${ballClass(ball)}`}
-                  key={ball.seq}
-                  title={`Ball ${ball.seq}`}
-                >
-                  {ballLabel(ball)}
-                </div>
-              ))
+            <h1 className="sb-title">{matchName}</h1>
+            {user?.role === 'admin' && matchStatus === 'live' && (
+              <button className="ghost-btn" onClick={startMatch}>
+                Restart sim
+              </button>
             )}
           </div>
 
-          <div className="ball-legend">
-            <span><i className="legend-four"></i> 4 runs</span>
-            <span><i className="legend-six"></i> 6 runs</span>
-            <span><i className="legend-wicket"></i> Wicket</span>
-          </div>
-        </section>
-
-        <section className="panel commentary-panel">
-          <div className="section-heading">
-            <h2>Live Commentary</h2>
-            <span className="commentary-live">● LIVE</span>
-          </div>
-
-          {latestCommentary.length === 0 ? (
-            <p className="empty">Commentary will appear here.</p>
-          ) : (
-            <div className="commentary-list">
-              {latestCommentary.map((ball) => (
-                <div className="commentary-item" key={ball.seq}>
-                  <div className={`commentary-badge ${ballClass(ball)}`}>
-                    {ballLabel(ball)}
+          {scoreboard?.innings?.length > 0 ? (
+            <div className="sb-innings">
+              {scoreboard.innings.map((inn) => (
+                <div
+                  key={inn.innings}
+                  className={`sb-inn ${inn.innings === scoreboard.currentInnings ? 'current' : ''}`}
+                >
+                  <div className="sb-inn-team">{inn.battingTeam}</div>
+                  <div className="sb-inn-score">
+                    {inn.runs}
+                    <span className="sb-wkts">/{inn.wickets}</span>
                   </div>
-
-                  <div className="commentary-text">
-                    <div className="commentary-over">
-                      {ball.innings}.{ball.over}.{ball.ball_in_over ?? ball.ball}
-                    </div>
-                    <p>{ball.commentary}</p>
+                  <div className="sb-inn-meta">
+                    {inn.complete ? 'Done' : `${inn.oversText} ov`} · RR {inn.runRate}
                   </div>
                 </div>
               ))}
             </div>
-          )}
-        </section>
-
-        <section className="panel prediction-panel">
-          <div className="section-heading">
-            <h2>Predict the Next Over</h2>
-            <span className="subheading">EARN POINTS</span>
-          </div>
-
-          <div className="prediction-form">
-            <label>
-              <span>Innings</span>
-              <select
-                value={predInnings}
-                onChange={(event) => setPredInnings(Number(event.target.value))}
-              >
-                <option value={1}>1st Innings</option>
-                <option value={2}>2nd Innings</option>
-              </select>
-            </label>
-
-            <label>
-              <span>Over</span>
-              <select
-                value={predOver}
-                onChange={(event) => setPredOver(Number(event.target.value))}
-              >
-                {[1, 2, 3, 4, 5].map((over) => (
-                  <option key={over} value={over}>{over}</option>
-                ))}
-              </select>
-            </label>
-
-            <label>
-              <span>Runs in over</span>
-              <select
-                value={predBucket}
-                onChange={(event) => setPredBucket(event.target.value)}
-              >
-                <option value="0-5">0-5 runs</option>
-                <option value="6-10">6-10 runs</option>
-                <option value="11+">11+ runs</option>
-              </select>
-            </label>
-
-            <button onClick={submitPrediction} disabled={!user}>
-              Lock Prediction
-            </button>
-          </div>
-
-          {predStatus && <p className="chat-status">{predStatus}</p>}
-
-          {leaderboard.length > 0 && (
-            <div className="leaderboard">
-              <h3>Leaderboard</h3>
-              <ol>
-                {leaderboard.slice(0, 10).map((entry, index) => (
-                  <li key={entry.user_id}>
-                    <span className="lb-rank">{index + 1}</span>
-                    <span className="lb-name">{entry.name}</span>
-                    <span className="lb-points">{entry.points} pts</span>
-                  </li>
-                ))}
-              </ol>
+          ) : (
+            <div className="sb-innings">
+              <div className={`sb-inn current`}>
+                <div className="sb-inn-team">
+                  {scoreboard?.current?.battingTeam || matchName.split(' vs ')[0]}
+                </div>
+                <div className="sb-inn-score">
+                  {totalRuns}
+                  <span className="sb-wkts">/{totalWickets}</span>
+                </div>
+                <div className="sb-inn-meta">
+                  Inn {currentInnings} · {overs} ov
+                </div>
+              </div>
             </div>
           )}
-        </section>
 
-        <section className="panel ai-panel">
-          <div className="section-heading">
-            <h2>Ask Match AI</h2>
-            <span className="subheading">GROQ POWERED</span>
-          </div>
-
-          <div className="chat-input-area">
-            <input
-              type="text"
-              placeholder="Ask about the match..."
-              value={askQuestion}
-              onChange={(event) => setAskQuestion(event.target.value)}
-              maxLength={500}
-            />
-
-            <button onClick={askMatchAI} disabled={!user}>
-              Ask
-            </button>
-          </div>
-
-          {askStatus && <p className="chat-status">{askStatus}</p>}
-
-          {askAnswer && (
-            <div className="ai-answer">
-              <strong>KrikBuzz AI</strong>
-              <p>{askAnswer}</p>
-            </div>
+          {allInningsScores.length === 0 && legalBalls > 0 && (
+            <p className="sb-note">Ball-by-ball data loading…</p>
           )}
         </section>
 
-        <footer>
-          <span>KrikBuzz Live</span>
-          <span>Real-time cricket experience</span>
-          <section className="panel chat-panel">
-            <div className="section-heading">
-              <h2>Fan Chat</h2>
-              <span className="subheading">LIVE DISCUSSION</span>
+        <div className="grid">
+          <div className="col-main">
+            <section className="card">
+              <div className="card-head">
+                <h2>Ball by ball</h2>
+                <button
+                  className="ghost-btn small"
+                  onClick={() => setFeedPaused((p) => !p)}
+                >
+                  {feedPaused ? 'Resume' : 'Pause'}
+                </button>
+              </div>
+
+              <div className="ball-dots" aria-hidden="true">
+                {recentBalls.length === 0 ? (
+                  <p className="empty">Waiting for the first ball…</p>
+                ) : (
+                  recentBalls.map((ball) => (
+                    <span
+                      className={`dot ${ballClass(ball)}`}
+                      key={ball.seq}
+                      title={`Over ${ball.over} ball ${ball.ball_in_over ?? ball.ball}`}
+                    >
+                      {ballLabel(ball)}
+                    </span>
+                  ))
+                )}
+              </div>
+
+              <div className="feed">
+                {latestCommentary.length === 0 ? (
+                  <p className="empty">
+                    {feedPaused ? 'Feed paused.' : 'Commentary will appear here.'}
+                  </p>
+                ) : (
+                  latestCommentary.map((ball) => (
+                    <div className="feed-item" key={ball.seq}>
+                      <span className={`feed-badge ${ballClass(ball)}`}>
+                        {ballLabel(ball)}
+                      </span>
+                      <div className="feed-body">
+                        <div className="feed-meta">
+                          Over {ball.over} · Ball {ball.ball_in_over ?? ball.ball}
+                          {' · '}
+                          {ball.batsman} vs {ball.bowler}
+                        </div>
+                        <p>{ball.commentary}</p>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          </div>
+
+          <div className="col-side">
+            {scorecard && (
+              <section className="card">
+                <div className="card-head">
+                  <h2>Scorecard</h2>
+                  <span className="card-sub">
+                    Inn {scorecard.innings} · {scorecard.battingTeam}
+                  </span>
+                </div>
+
+                <table className="stat-table">
+                  <thead>
+                    <tr>
+                      <th>Batter</th>
+                      <th>R</th>
+                      <th>B</th>
+                      <th>SR</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {scorecard.batsmen.slice(0, 6).map((b) => (
+                      <tr key={b.name}>
+                        <td>
+                          {b.name}
+                          {b.notOut ? '*' : ''}
+                        </td>
+                        <td>{b.runs}</td>
+                        <td>{b.balls}</td>
+                        <td>{b.strikeRate}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                <table className="stat-table">
+                  <thead>
+                    <tr>
+                      <th>Bowler</th>
+                      <th>W</th>
+                      <th>R</th>
+                      <th>Eco</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {scorecard.bowlers.slice(0, 6).map((b) => (
+                      <tr key={b.name}>
+                        <td>{b.name}</td>
+                        <td>{b.wickets}</td>
+                        <td>{b.runsConceded}</td>
+                        <td>{b.economy}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
+
+            <section className="card">
+              <div className="card-head">
+                <h2>Predict next over</h2>
+                <span className="card-sub">
+                  {nextOver
+                    ? `Inn ${nextOver.innings} · Over ${nextOver.over}`
+                    : 'Match finished'}
+                </span>
+              </div>
+
+              <div className="bucket-row">
+                {BUCKETS.map((bucket) => (
+                  <button
+                    key={bucket}
+                    className={`bucket-btn ${predBucket === bucket ? 'selected' : ''}`}
+                    onClick={() => setPredBucket(bucket)}
+                    disabled={!user || !nextOver}
+                  >
+                    {bucket}
+                    <span>runs</span>
+                  </button>
+                ))}
+              </div>
+
+              <button
+                className="primary-btn block"
+                onClick={() => submitPrediction(predBucket)}
+                disabled={!user || !nextOver}
+              >
+                Lock prediction
+              </button>
+
+              {predStatus && <p className="form-status">{predStatus}</p>}
+
+              {leaderboard.length > 0 && (
+                <div className="board">
+                  <h3>Leaderboard</h3>
+                  <ol>
+                    {leaderboard.slice(0, 8).map((entry, index) => (
+                      <li key={entry.user_id || entry.name}>
+                        <span className="lb-rank">{index + 1}</span>
+                        <span className="lb-name">{entry.name}</span>
+                        <span className="lb-score">
+                          {entry.points} pts
+                          <em>
+                            {entry.correct}✓ {entry.close}≈
+                          </em>
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+
+        <div className="grid bottom-grid">
+          <section className="card">
+            <div className="card-head">
+              <h2>Fan chat</h2>
+              <span className="card-sub">Live discussion</span>
             </div>
 
             <div className="chat-messages">
               {chatMessages.length === 0 ? (
                 <p className="empty">No messages yet. Start the conversation!</p>
               ) : (
-                chatMessages.map((message) => (
+                chatMessages.slice(-30).map((message) => (
                   <div className="chat-message" key={message.id}>
-                    <strong>{message.user_name || message.name || 'Fan'}</strong>
+                    <div className="chat-meta">
+                      <strong>{message.user_name || message.name || 'Fan'}</strong>
+                      <time>{new Date(message.created_at || message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+                    </div>
                     <p>{message.text}</p>
                   </div>
                 ))
@@ -801,22 +898,54 @@ function App() {
             <div className="chat-input-area">
               <input
                 type="text"
-                placeholder={user ? 'Type your message...' : 'Log in to chat'}
+                placeholder={user ? 'Type your message…' : 'Log in to chat'}
                 value={chatText}
                 onChange={(event) => setChatText(event.target.value)}
                 maxLength={500}
                 disabled={!user}
               />
-
-              <button onClick={sendChatMessage} disabled={!user}>
+              <button className="primary-btn" onClick={sendChatMessage} disabled={!user}>
                 Send
               </button>
             </div>
 
-            {chatStatus && (
-              <p className="chat-status">{chatStatus}</p>
+            {chatStatus && <p className="form-status">{chatStatus}</p>}
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <h2>Ask the match</h2>
+              <span className="card-sub">AI · grounded in live data</span>
+            </div>
+
+            <div className="chat-input-area">
+              <input
+                type="text"
+                placeholder="e.g. Who is the top scorer?"
+                value={askQuestion}
+                onChange={(event) => setAskQuestion(event.target.value)}
+                maxLength={500}
+                disabled={!user}
+              />
+              <button className="primary-btn" onClick={askMatchAI} disabled={!user}>
+                Ask
+              </button>
+            </div>
+
+            {askStatus && <p className="form-status">{askStatus}</p>}
+
+            {askAnswer && (
+              <div className="ai-answer">
+                <strong>Krikbuzz AI</strong>
+                <p>{askAnswer}</p>
+              </div>
             )}
           </section>
+        </div>
+
+        <footer className="site-footer">
+          <span>Krikbuzz Live</span>
+          <span>Ball-by-ball cricket · predictions · AI commentary</span>
         </footer>
       </main>
     </div>
