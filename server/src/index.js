@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { initDb } from './db.js';
@@ -49,13 +50,17 @@ app.post('/api/push/subscribe', async (req, res) => {
   }
 });
 
-// Serve the static frontend (PWA).
+// Serve the built React client (client/dist). Build it with
+// `npm run build` inside client/ after changing frontend code.
 const dir = path.dirname(fileURLToPath(import.meta.url));
-const publicDir = path.join(dir, '..', '..', 'public');
+const distDir = path.join(dir, '..', '..', 'client', 'dist');
+const legacyPublicDir = path.join(dir, '..', '..', 'public');
 
-app.use(express.static(publicDir));
+app.use(express.static(distDir));
+app.use(express.static(legacyPublicDir));
 app.get(/^(?!\/api\/).*/, (req, res) => {
-  res.sendFile(path.join(publicDir, 'index.html'));
+  const indexHtml = path.join(distDir, 'index.html');
+  res.sendFile(existsSync(indexHtml) ? indexHtml : path.join(legacyPublicDir, 'index.html'));
 });
 
 const port = process.env.PORT || 3000;
@@ -65,16 +70,27 @@ await seedAdmin();
 
 const server = createServer(app);
 
-server.on('error', (err) => {
-  console.error('Server error:', err.message);
-  process.exit(1);
-});
+// On Windows the old process can hold the port for a moment after a
+// restart, so retry briefly before giving up.
+function listenWithRetry(attempt = 0) {
+  server.once('error', (err) => {
+    if (err.code === 'EADDRINUSE' && attempt < 10) {
+      console.log(`Port ${port} in use, retrying in 2s…`);
+      setTimeout(() => listenWithRetry(attempt + 1), 2000);
+      return;
+    }
+    console.error('Server error:', err.message);
+    process.exit(1);
+  });
+
+  server.listen(port, () => {
+    console.log(`server on ${port}`);
+  });
+}
 
 initializeRealtime(server);
 
 // Start the automatic 7-cycle cricket simulation.
 await startAutomaticCycles();
 
-server.listen(port, () => {
-  console.log(`server on ${port}`);
-});
+listenWithRetry();
