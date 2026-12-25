@@ -190,8 +190,11 @@ function App() {
     (ball) => ball.innings === currentInnings
   );
 
+  const batRuns = (ball) =>
+    Number(ball.runs_bat ?? ball.runs ?? 0);
+
   const totalRuns = inningsBalls.reduce(
-    (sum, ball) => sum + Number(ball.runs_bat) + Number(ball.extras),
+    (sum, ball) => sum + batRuns(ball) + Number(ball.extras ?? 0),
     0
   );
 
@@ -200,10 +203,28 @@ function App() {
   ).length;
 
   const legalBalls = inningsBalls.filter(
-    (ball) => ball.is_legal
+    (ball) => ball.is_legal ?? ball.legal
   ).length;
 
   const overs = `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`;
+
+  const allInningsScores = [...new Set(balls.map((b) => b.innings))]
+    .sort((a, b) => a - b)
+    .map((inn) => {
+      const ib = balls.filter((b) => b.innings === inn);
+      const runs = ib.reduce(
+        (s, b) => s + batRuns(b) + Number(b.extras ?? 0),
+        0
+      );
+      const wkts = ib.filter((b) => b.wicket).length;
+      const legal = ib.filter((b) => b.is_legal ?? b.legal).length;
+      return {
+        innings: inn,
+        runs,
+        wickets: wkts,
+        overs: `${Math.floor(legal / 6)}.${legal % 6}`,
+      };
+    });
 
   const recentBalls = inningsBalls.slice(-12).reverse();
 
@@ -429,17 +450,18 @@ function App() {
   }
 
   function ballLabel(ball) {
-    if (ball.extra_type === 'wide') return 'Wd';
-    if (ball.extra_type === 'no-ball') return 'Nb';
+    const extraType = ball.extra_type ?? ball.extraType;
+    if (extraType === 'wide') return 'Wd';
+    if (extraType === 'no-ball') return 'Nb';
     if (ball.wicket) return 'W';
-    return ball.runs_bat;
+    return batRuns(ball);
   }
 
   function ballClass(ball) {
     if (ball.wicket) return 'wicket';
-    if (ball.runs_bat === 4) return 'four';
-    if (ball.runs_bat === 6) return 'six';
-    if (ball.extra_type) return 'extra';
+    if (batRuns(ball) === 4) return 'four';
+    if (batRuns(ball) === 6) return 'six';
+    if (ball.extra_type ?? ball.extraType) return 'extra';
     return 'normal';
   }
 
@@ -566,6 +588,14 @@ function App() {
             Overs <strong>{overs}</strong>
           </div>
 
+          {allInningsScores
+            .filter((inn) => inn.innings !== currentInnings)
+            .map((inn) => (
+              <div className="prev-innings" key={inn.innings}>
+                Inn {inn.innings}: {inn.runs}/{inn.wickets} ({inn.overs} ov)
+              </div>
+            ))}
+
           <div className="score-details">
             <div>
               <span>RUNS</span>
@@ -631,7 +661,7 @@ function App() {
 
                   <div className="commentary-text">
                     <div className="commentary-over">
-                      {ball.innings}.{ball.over}.{ball.ball_in_over}
+                      {ball.innings}.{ball.over}.{ball.ball_in_over ?? ball.ball}
                     </div>
                     <p>{ball.commentary}</p>
                   </div>

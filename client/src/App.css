@@ -209,6 +209,13 @@ body {
   font-weight: 800;
 }
 
+.prev-innings {
+  margin-top: 10px;
+  color: #9aa393;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .score-details {
   display: flex;
   justify-content: center;
