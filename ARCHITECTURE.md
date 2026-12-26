@@ -75,6 +75,15 @@ cd server && npm start
 cd server && npm test           # node --test contract suite
 ```
 
+## Trade-offs
+
+- **Simulation over real data**: matches are procedurally generated (real player names, plausible scores) because there is no licensed ball-by-ball feed. This keeps the platform self-contained and always-live, at the cost of not reflecting real fixtures.
+- **Postgres for everything**: balls, events, chat, and predictions all live in one Neon Postgres instance — simple and consistent, but the free tier sleeps and the WS replay log grows unbounded (mitigated by `tail`/`since` pagination).
+- **Leader-elected single writer**: guarantees exactly-once ball generation without distributed coordination overhead; a leader crash means up to ~10s of simulation gap before failover.
+- **AI is best-effort**: Groq calls (commentary, Q&A, reports) degrade gracefully to template/data-only responses when the key is missing or rate-limited — features never hard-fail on AI outage.
+- **In-memory reactions**: per-ball emoji reactions are session-scoped, not persisted — chosen for simplicity; chat/predictions (which matter) are durable.
+- **Single SPA view**: homepage + match center share one `App.jsx`; simpler state management, but the file is large and a route-based split would scale better.
+
 ## Deployment
 
 `render.yaml` blueprint: one web service builds `client/` then runs `server/`. Env: `DATABASE_URL` (Neon), optional `REDIS_URL`, `GROQ_API_KEY` (AI features), `VAPID_*` (push). Free tier sleeps when idle — first request after sleep is slow.

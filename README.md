@@ -24,7 +24,37 @@ from a single Node.js process, so it deploys as one service.
 - "Predict next over" — one-tap run-bucket predictions scored automatically
   when the over completes (10 pts exact, 3 adjacent)
 - Fan chat (moderated, rate-limited) and Groq-powered "Ask the match"
+- Ball reactions (emoji per delivery), milestone toasts, and four/six/
+  wicket/century celebrations with synthesized sound
+- Post-match AI reports (Groq) and player career-stat profiles
+- Favorite-team following with filtered push alerts
 - PWA: install prompt, service-worker offline caching, push alerts
+
+## Feature status
+
+| Feature | Status |
+|---|---|
+| Live simulated matches (WebSocket) | Working |
+| Scoreboard / scorecard / player profiles | Working |
+| Predictions + leaderboard | Working |
+| Fan chat | Working (auth required) |
+| Ball reactions | Working |
+| Ask-the-match AI | Working (needs `GROQ_API_KEY`; degrades to data-only answers without it) |
+| Match reports / celebrations / milestones | Working |
+| Push notifications | Working when `VAPID_*` keys are set |
+| Redis multi-instance mode | Implemented; single instance runs fine without it |
+
+## Test logins
+
+- **Fan account**: sign up with any email + password (8+ chars) via
+  `POST /api/auth/signup` or the sign-in dropdown — no invite needed.
+- **Admin account**: seeded at boot from `ADMIN_EMAIL` / `ADMIN_PASSWORD`
+  in `.env` (see `.env.example`). Admin unlocks `POST /api/matches/:id/simulate`
+  control endpoints.
+- Contract tests create their own throwaway users — see `server/test/`.
+
+See [AI_USAGE.md](AI_USAGE.md) for the AI-tool usage log and
+[ARCHITECTURE.md](ARCHITECTURE.md) for the system design.
 
 ## Setup
 
