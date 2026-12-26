@@ -1670,10 +1670,10 @@ function App() {
               <>
                 <WagonWheel balls={wagon.balls} />
                 <div className="ww-legend">
-                  <span><i style={{ background: '#7d8896' }} /> dot</span>
-                  <span><i style={{ background: '#cfd8c4' }} /> 1-3</span>
-                  <span><i style={{ background: '#8bc8ff' }} /> 4</span>
-                  <span><i style={{ background: 'var(--green)' }} /> 6</span>
+                  <span><i style={{ background: '#8d86a3' }} /> dot</span>
+                  <span><i style={{ background: '#d9d5e8' }} /> 1-3</span>
+                  <span><i style={{ background: '#67e8f9' }} /> 4</span>
+                  <span><i style={{ background: 'var(--accent)' }} /> 6</span>
                   <span><i style={{ background: 'var(--red)' }} /> wicket</span>
                   <span><i style={{ background: 'var(--amber)' }} /> extra</span>
                 </div>
@@ -1704,11 +1704,11 @@ function App() {
 }
 
 const KIND_COLORS = {
-  four: ['#8bc8ff', '#b7ff35', '#ffffff', '#7dd3fc'],
-  six: ['#ffd166', '#b7ff35', '#c084fc', '#ffffff'],
-  wicket: ['#ff6b6b', '#ffd166', '#ffffff', '#7d8896'],
-  century: ['#b7ff35', '#ffd166', '#c084fc', '#ffffff'],
-  'hat-trick': ['#b7ff35', '#ffd166', '#ff6b6b', '#ffffff'],
+  four: ['#67e8f9', '#a855f7', '#ffffff', '#7dd3fc'],
+  six: ['#ffd166', '#a855f7', '#e879f9', '#ffffff'],
+  wicket: ['#ff6b7d', '#ffd166', '#ffffff', '#8d86a3'],
+  century: ['#a855f7', '#ffd166', '#e879f9', '#ffffff'],
+  'hat-trick': ['#a855f7', '#ffd166', '#ff6b7d', '#ffffff'],
 };
 
 const BIG_KINDS = new Set(['six', 'century', 'hat-trick']);
