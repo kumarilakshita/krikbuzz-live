@@ -942,12 +942,36 @@ export function stopAutomaticCycles() {
   automaticTimers.clear();
 }
 
+const CYCLES_LOCK_KEY = 727401;
+
 export async function startAutomaticCycles() {
-  // Guard against overlapping boots (e.g. rapid restarts) creating
-  // duplicate sets of matches.
+  // Guard against overlapping boots in this process.
   if (cyclesBooted) return;
   cyclesBooted = true;
 
+  // Serialize the boot across every process sharing the database:
+  // overlapping deploys can boot two instances at once, and without
+  // the lock their retire+insert interleaves into duplicate 'live'
+  // matches that nothing ever simulates.
+  const lockClient = await pool.connect();
+  try {
+    await lockClient.query('SELECT pg_advisory_lock($1)', [
+      CYCLES_LOCK_KEY,
+    ]);
+    await bootAutomaticCycles();
+  } finally {
+    try {
+      await lockClient.query('SELECT pg_advisory_unlock($1)', [
+        CYCLES_LOCK_KEY,
+      ]);
+    } catch {
+      // Connection already dead — releasing destroys it anyway.
+    }
+    lockClient.release();
+  }
+}
+
+async function bootAutomaticCycles() {
   // Stop previously registered timers/simulators to avoid duplicates.
   for (const simulator of simulators.values()) {
     simulator.stop();
