@@ -1,4 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Home,
+  Radio,
+  Trophy,
+  Target,
+  Bot,
+  ArrowLeft,
+  Menu,
+  X,
+  ChevronRight,
+} from 'lucide-react';
 import './App.css';
 
 // Dev server (:5173) talks to the local backend; production builds use
@@ -49,6 +60,22 @@ const TEAM_FLAGS = {
   'Sri Lanka': 'lk',
 };
 
+const MATCH_TABS = [
+  { id: 'commentary', label: 'Commentary' },
+  { id: 'scorecard', label: 'Scorecard' },
+  { id: 'predictions', label: 'Predictions' },
+  { id: 'leaderboard', label: 'Leaderboard' },
+  { id: 'ai', label: 'Ask AI' },
+  { id: 'chat', label: 'Fan Chat' },
+];
+
+const AI_SUGGESTIONS = [
+  'What is the current match situation?',
+  'Predict the final score.',
+  'Explain the current run rate.',
+  'Who is the most impactful player?',
+];
+
 function TeamFlag({ name }) {
   const code = TEAM_FLAGS[name];
   if (!code) return null;
@@ -62,6 +89,66 @@ function TeamFlag({ name }) {
       loading="lazy"
       draggable={false}
     />
+  );
+}
+
+// Homepage card for one live match. `detail` is the /api/matches/:id
+// payload (scoreboard + match row) — null while it is still loading.
+function MatchCard({ match, detail, isFavorite, onOpen }) {
+  const live = (detail?.match?.status || match.status) === 'live';
+  const scoreboard = detail?.scoreboard;
+
+  function teamRow(team) {
+    const inn = scoreboard?.innings?.find(
+      (i) => i.battingTeam === team
+    );
+    if (!inn) {
+      return { score: '—', meta: scoreboard ? 'yet to bat' : '' };
+    }
+    return {
+      score: `${inn.runs}/${inn.wickets}`,
+      meta: inn.complete
+        ? 'Inn completed'
+        : `${inn.oversText} ov · RR ${inn.runRate}`,
+    };
+  }
+
+  return (
+    <article className={`match-card ${live ? 'is-live' : ''}`}>
+      <div className="mc-top">
+        <span className={`mc-badge ${live ? 'live' : ''}`}>
+          {live && <span className="mc-dot" />}
+          {live ? 'LIVE' : 'ENDED'}
+        </span>
+        {isFavorite && <span className="mc-fav" title="Your team">★</span>}
+      </div>
+
+      <button className="mc-body" onClick={onOpen}>
+        {[match.team1, match.team2].map((team) => {
+          const row = detail ? teamRow(team) : null;
+          return (
+            <div className="mc-team" key={team}>
+              <span className="mc-flag">
+                <TeamFlag name={team} />
+              </span>
+              <span className="mc-name">{team}</span>
+              {row ? (
+                <>
+                  <span className="mc-score">{row.score}</span>
+                  <span className="mc-meta">{row.meta}</span>
+                </>
+              ) : (
+                <span className="mc-score mc-skel" />
+              )}
+            </div>
+          );
+        })}
+      </button>
+
+      <button className="mc-open" onClick={onOpen}>
+        View match <ChevronRight size={14} />
+      </button>
+    </article>
   );
 }
 
@@ -103,6 +190,12 @@ function App() {
   const [alertsOn, setAlertsOn] = useState(
     () => localStorage.getItem('kb_push') === '1'
   );
+  const [view, setView] = useState(() =>
+    localStorage.getItem('kb_view') === 'match' ? 'match' : 'home'
+  );
+  const [activeTab, setActiveTab] = useState('commentary');
+  const [navOpen, setNavOpen] = useState(false);
+  const [homeScores, setHomeScores] = useState({});
 
   // Restore session from stored token.
   useEffect(() => {
@@ -153,6 +246,43 @@ function App() {
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Homepage match cards need each match's scoreboard — the list
+  // endpoint only carries ids/team names, so fetch details per match
+  // while the home view is visible.
+  useEffect(() => {
+    if (view !== 'home' || matches.length === 0) return;
+    let disposed = false;
+
+    async function loadScores() {
+      const entries = await Promise.all(
+        matches.map(async (match) => {
+          try {
+            const response = await fetch(
+              `${API}/api/matches/${match.id}`
+            );
+            if (!response.ok) return null;
+            return [match.id, await response.json()];
+          } catch {
+            return null;
+          }
+        })
+      );
+      if (disposed) return;
+      const map = {};
+      for (const entry of entries) {
+        if (entry) map[entry[0]] = entry[1];
+      }
+      setHomeScores(map);
+    }
+
+    loadScores();
+    const timer = setInterval(loadScores, 15000);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [view, matches]);
 
   // Scoreboard detail + scorecard, refreshed on an interval.
   async function loadMatchDetail() {
@@ -711,6 +841,37 @@ function App() {
     setFeedPaused(false);
   }
 
+  function openMatch(matchId) {
+    selectMatch(matchId);
+    setActiveTab('commentary');
+    setView('match');
+    localStorage.setItem('kb_view', 'match');
+    setNavOpen(false);
+  }
+
+  function goHome(scrollToMatches = false) {
+    setView('home');
+    localStorage.setItem('kb_view', 'home');
+    setNavOpen(false);
+    if (scrollToMatches) {
+      setTimeout(() => {
+        document
+          .getElementById('live-matches')
+          ?.scrollIntoView({ behavior: 'smooth' });
+      }, 60);
+    } else {
+      window.scrollTo({ top: 0 });
+    }
+  }
+
+  function goMatchTab(tab) {
+    setActiveTab(tab);
+    setView('match');
+    localStorage.setItem('kb_view', 'match');
+    setNavOpen(false);
+    window.scrollTo({ top: 0 });
+  }
+
   function logout() {
     localStorage.removeItem('token');
     setUser(null);
@@ -1061,6 +1222,36 @@ function App() {
           </span>
         </div>
 
+        <nav className={`main-nav ${navOpen ? 'open' : ''}`} aria-label="Primary">
+          <button
+            className={`nav-link ${view === 'home' ? 'active' : ''}`}
+            onClick={() => goHome()}
+          >
+            <Home size={15} /> Home
+          </button>
+          <button className="nav-link" onClick={() => goHome(true)}>
+            <Radio size={15} /> Live Matches
+          </button>
+          <button
+            className={`nav-link ${view === 'match' && activeTab === 'predictions' ? 'active' : ''}`}
+            onClick={() => goMatchTab('predictions')}
+          >
+            <Target size={15} /> Predictions
+          </button>
+          <button
+            className={`nav-link ${view === 'match' && activeTab === 'leaderboard' ? 'active' : ''}`}
+            onClick={() => goMatchTab('leaderboard')}
+          >
+            <Trophy size={15} /> Leaderboard
+          </button>
+          <button
+            className={`nav-link ${view === 'match' && activeTab === 'ai' ? 'active' : ''}`}
+            onClick={() => goMatchTab('ai')}
+          >
+            <Bot size={15} /> Ask AI
+          </button>
+        </nav>
+
         <div className="topbar-right">
           {user ? (
             <div className="user-chip">
@@ -1191,28 +1382,103 @@ function App() {
             <span className="conn-dot"></span>
             {connection}
           </div>
+          <button
+            className="nav-toggle"
+            onClick={() => setNavOpen((open) => !open)}
+            aria-label="Toggle navigation"
+            aria-expanded={navOpen}
+          >
+            {navOpen ? <X size={18} /> : <Menu size={18} />}
+          </button>
         </div>
       </header>
 
       <main className="page">
-        <nav className="match-rail" aria-label="Matches">
-          {matches.map((match) => (
-            <button
-              key={match.id}
-              className={`match-pill ${match.id === selectedMatchId ? 'active' : ''}`}
-              onClick={() => selectMatch(match.id)}
-            >
-              <span className="pill-teams">
-                {favoriteTeam &&
-                (match.team1 === favoriteTeam || match.team2 === favoriteTeam)
-                  ? '★ '
-                  : ''}
-                {match.name}
+        {view === 'home' ? (
+          <>
+            <section className="hero">
+              <div className="hero-glow" aria-hidden="true" />
+              <div className="hero-ball" aria-hidden="true">
+                <span />
+              </div>
+              <div className="hero-content">
+                <span className="hero-kicker">
+                  <Radio size={13} /> Live cricket · ball by ball
+                </span>
+                <h1 className="hero-title">
+                  Every Ball.
+                  <br />
+                  Every Moment.
+                  <br />
+                  <span className="hero-live">Live.</span>
+                </h1>
+                <p className="hero-sub">
+                  Experience cricket like never before.
+                </p>
+                <div className="hero-actions">
+                  <button
+                    className="primary-btn hero-cta"
+                    onClick={() => goHome(true)}
+                  >
+                    Explore Live Matches
+                  </button>
+                  <span className="hero-count">
+                    {matches.length} match
+                    {matches.length === 1 ? '' : 'es'} live now
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            <section className="live-matches" id="live-matches">
+              <div className="section-head">
+                <h2>Live Matches</h2>
+                <span className="section-sub">
+                  Scores update in real time
+                </span>
+              </div>
+
+              {matches.length === 0 ? (
+                <div className="card empty-state">
+                  <p className="empty">
+                    No live matches right now — new fixtures start
+                    automatically. Check back in a moment.
+                  </p>
+                </div>
+              ) : (
+                <div className="match-grid">
+                  {matches.map((match) => (
+                    <MatchCard
+                      key={match.id}
+                      match={match}
+                      detail={homeScores[match.id]}
+                      isFavorite={
+                        !!favoriteTeam &&
+                        (match.team1 === favoriteTeam ||
+                          match.team2 === favoriteTeam)
+                      }
+                      onOpen={() => openMatch(match.id)}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <footer className="site-footer">
+              <span>Krikbuzz Live</span>
+              <span>
+                Ball-by-ball cricket · predictions · AI commentary
               </span>
-              <span className="pill-status">{match.status}</span>
-            </button>
-          ))}
-        </nav>
+            </footer>
+          </>
+        ) : (
+          <>
+            <div className="match-toolbar">
+              <button className="ghost-btn" onClick={() => goHome()}>
+                <ArrowLeft size={14} /> All matches
+              </button>
+              <span className="match-toolbar-name">{matchName}</span>
+            </div>
 
         {matchEnd && matchEnd.matchId === selectedMatchId && (
           <div className="match-end-banner">
@@ -1315,11 +1581,22 @@ function App() {
           )}
         </section>
 
-        <div className="grid">
-          <div className="col-main">
-            <section className="card">
-              <div className="card-head">
-                <h2>Ball by ball</h2>
+        <nav className="match-tabs" aria-label="Match sections">
+          {MATCH_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              className={`match-tab ${activeTab === tab.id ? 'active' : ''}`}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+
+        {activeTab === 'commentary' && (
+          <section className="card tab-panel-card">
+            <div className="card-head">
+              <h2>Ball by ball</h2>
                 <button
                   className="ghost-btn small"
                   onClick={() => setFeedPaused((p) => !p)}
@@ -1401,12 +1678,13 @@ function App() {
                   ))
                 )}
               </div>
-            </section>
-          </div>
+          </section>
+        )}
 
-          <div className="col-side">
-            {scorecard && (
-              <section className="card">
+        {activeTab === 'scorecard' && (
+          <>
+            {scorecard ? (
+              <section className="card tab-panel-card">
                 <div className="card-head">
                   <h2>Scorecard</h2>
                   <span className="card-sub">
@@ -1473,11 +1751,20 @@ function App() {
                   </tbody>
                 </table>
               </section>
+            ) : (
+              <section className="card tab-panel-card">
+                <p className="empty">
+                  Scorecard will appear once the match gets going.
+                </p>
+              </section>
             )}
+          </>
+        )}
 
-            <section className="card">
-              <div className="card-head">
-                <h2>Predict next over</h2>
+        {activeTab === 'predictions' && (
+          <section className="card tab-panel-card">
+            <div className="card-head">
+              <h2>Predict next over</h2>
                 <span className="card-sub">
                   {nextOver
                     ? `Inn ${nextOver.innings} · Over ${nextOver.over}`
@@ -1509,31 +1796,43 @@ function App() {
 
               {predStatus && <p className="form-status">{predStatus}</p>}
 
-              {leaderboard.length > 0 && (
-                <div className="board">
-                  <h3>Leaderboard</h3>
-                  <ol>
-                    {leaderboard.slice(0, 8).map((entry, index) => (
-                      <li key={entry.user_id || entry.name}>
-                        <span className="lb-rank">{index + 1}</span>
-                        <span className="lb-name">{entry.name}</span>
-                        <span className="lb-score">
-                          {entry.points} pts
-                          <em>
-                            {entry.correct}✓ {entry.close}≈
-                          </em>
-                        </span>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              )}
-            </section>
-          </div>
-        </div>
+          </section>
+        )}
 
-        <div className="grid bottom-grid">
-          <section className="card">
+        {activeTab === 'leaderboard' && (
+          <section className="card tab-panel-card">
+            <div className="card-head">
+              <h2>Leaderboard</h2>
+              <span className="card-sub">Match predictions</span>
+            </div>
+            {leaderboard.length === 0 ? (
+              <p className="empty">
+                No predictions yet — be the first on the board.
+              </p>
+            ) : (
+              <ol className="lb-list">
+                {leaderboard.slice(0, 10).map((entry, index) => (
+                  <li
+                    key={entry.user_id || entry.name}
+                    className={index < 3 ? 'lb-top' : ''}
+                  >
+                    <span className="lb-rank">{index + 1}</span>
+                    <span className="lb-name">{entry.name}</span>
+                    <span className="lb-score">
+                      {entry.points} pts
+                      <em>
+                        {entry.correct}✓ {entry.close}≈
+                      </em>
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'chat' && (
+          <section className="card tab-panel-card">
             <div className="card-head">
               <h2>Fan chat</h2>
               <span className="card-sub">Live discussion</span>
@@ -1545,11 +1844,18 @@ function App() {
               ) : (
                 chatMessages.slice(-30).map((message) => (
                   <div className="chat-message" key={message.id}>
-                    <div className="chat-meta">
-                      <strong>{message.user_name || message.name || 'Fan'}</strong>
-                      <time>{new Date(message.created_at || message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+                    <span className="chat-avatar" aria-hidden="true">
+                      {(message.user_name || message.name || 'Fan')
+                        .charAt(0)
+                        .toUpperCase()}
+                    </span>
+                    <div className="chat-body">
+                      <div className="chat-meta">
+                        <strong>{message.user_name || message.name || 'Fan'}</strong>
+                        <time>{new Date(message.created_at || message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+                      </div>
+                      <p>{message.text}</p>
                     </div>
-                    <p>{message.text}</p>
                   </div>
                 ))
               )}
@@ -1571,11 +1877,27 @@ function App() {
 
             {chatStatus && <p className="form-status">{chatStatus}</p>}
           </section>
+        )}
 
-          <section className="card">
+        {activeTab === 'ai' && (
+          <section className="card tab-panel-card">
             <div className="card-head">
               <h2>Ask the match</h2>
               <span className="card-sub">AI · grounded in live data</span>
+            </div>
+
+            <div className="ai-chips">
+              {AI_SUGGESTIONS.map((question) => (
+                <button
+                  key={question}
+                  type="button"
+                  className="ai-chip"
+                  onClick={() => setAskQuestion(question)}
+                  disabled={!user}
+                >
+                  {question}
+                </button>
+              ))}
             </div>
 
             <div className="chat-input-area">
@@ -1601,12 +1923,14 @@ function App() {
               </div>
             )}
           </section>
-        </div>
+        )}
 
         <footer className="site-footer">
           <span>Krikbuzz Live</span>
           <span>Ball-by-ball cricket · predictions · AI commentary</span>
         </footer>
+          </>
+        )}
       </main>
 
       {playerModal && (
