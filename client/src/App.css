@@ -388,6 +388,7 @@ body {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--card);
+  color: var(--ink);
   font-family: inherit;
   cursor: pointer;
   white-space: nowrap;
