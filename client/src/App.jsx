@@ -218,6 +218,14 @@ function App() {
     selectedRef.current = selectedMatchId;
   }, [selectedMatchId]);
 
+  // Match-moment UI (celebrations, milestone toasts) only makes sense
+  // while a match is open — the socket keeps running on the homepage
+  // so scores stay fresh, but nothing should pop up there.
+  const viewRef = useRef(view);
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
+
   // Poll the match list so finished matches are swapped for live ones.
   useEffect(() => {
     async function fetchMatches() {
@@ -478,11 +486,12 @@ function App() {
             !data.replay && !seenSeqsRef.current.has(ball.seq);
           if (isFresh) {
             seenSeqsRef.current.add(ball.seq);
+            const inMatchView = viewRef.current === 'match';
             const bigMoment = checkMilestones(ball);
             const isSix = ball.sixes === true || batRuns(ball) === 6;
             const isFour =
               !isSix && (ball.fours === true || batRuns(ball) === 4);
-            if (document.visibilityState === 'visible') {
+            if (inMatchView && document.visibilityState === 'visible') {
               if (bigMoment) {
                 setCelebration(bigMoment);
                 playCelebrationSound(bigMoment.kind);
@@ -660,6 +669,7 @@ function App() {
   }
 
   function pushMilestone(text) {
+    if (viewRef.current !== 'match') return;
     const id = ++milestoneIdRef.current;
     setMilestones((previous) => [...previous.slice(-3), { id, text }]);
     setTimeout(() => {
@@ -2090,7 +2100,7 @@ function App() {
         </div>
       )}
 
-      {milestones.length > 0 && (
+      {view === 'match' && milestones.length > 0 && (
         <div className="milestone-stack" aria-live="polite">
           {milestones.map((m) => (
             <div key={m.id} className="milestone-toast">
@@ -2100,7 +2110,7 @@ function App() {
         </div>
       )}
 
-      {celebration && (
+      {celebration && view === 'match' && (
         <Celebration
           celebration={celebration}
           onDone={() => setCelebration(null)}
