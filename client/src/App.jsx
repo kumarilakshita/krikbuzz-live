@@ -42,6 +42,13 @@ function App() {
   const [scorecard, setScorecard] = useState(null);
   const [matchEnd, setMatchEnd] = useState(null);
   const [feedPaused, setFeedPaused] = useState(false);
+  const [playerModal, setPlayerModal] = useState(null);
+  const [wagon, setWagon] = useState(null);
+  const [matchReport, setMatchReport] = useState(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [alertsOn, setAlertsOn] = useState(
+    () => localStorage.getItem('kb_push') === '1'
+  );
 
   // Restore session from stored token.
   useEffect(() => {
@@ -104,7 +111,26 @@ function App() {
       ]);
 
       if (detailResponse.ok) {
-        setMatchDetail(await detailResponse.json());
+        const detail = await detailResponse.json();
+        setMatchDetail(detail);
+
+        // Fetch the AI report once the match is completed.
+        if (detail.match?.status === 'completed') {
+          fetch(`${API}/api/matches/${selectedMatchId}/report`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+              if (data?.report) {
+                setMatchReport({
+                  matchId: selectedMatchId,
+                  report: data.report,
+                  mom: data.mom,
+                });
+              }
+            })
+            .catch(() => {});
+        } else {
+          setMatchReport(null);
+        }
       }
 
       if (cardResponse.ok) {
@@ -595,6 +621,115 @@ function App() {
     return 'normal';
   }
 
+  // ---------- player profiles & wagon wheel ----------
+
+  async function openPlayer(name) {
+    setPlayerModal({ name, data: null, error: null });
+    try {
+      const response = await fetch(
+        `${API}/api/players/${encodeURIComponent(name)}/stats`
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Failed');
+      setPlayerModal({ name, data, error: null });
+    } catch {
+      setPlayerModal({ name, data: null, error: 'Could not load stats' });
+    }
+  }
+
+  async function openWagonWheel(name) {
+    setWagon({ batter: name, balls: null });
+    try {
+      const response = await fetch(
+        `${API}/api/matches/${selectedMatchId}/balls?tail=500`
+      );
+      const data = await response.json();
+      const faced = (data.balls || []).filter(
+        (b) => b.batter === name || b.batsman === name
+      );
+      setWagon({ batter: name, balls: faced });
+    } catch {
+      setWagon({ batter: name, balls: [] });
+    }
+  }
+
+  // ---------- follow team & push alerts ----------
+
+  const allTeams = [
+    ...new Set(
+      matches.flatMap((m) => [m.team1, m.team2]).filter(Boolean)
+    ),
+  ];
+  const favoriteTeam = user?.favoriteTeam || user?.favorite_team || null;
+
+  async function followTeam(team) {
+    const value = team || null;
+    try {
+      const response = await fetch(`${API}/api/auth/favorite`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ team: value }),
+      });
+      const data = await response.json();
+      if (response.ok && data.user) setUser(data.user);
+    } catch {
+      // ignore
+    }
+  }
+
+  function urlBase64ToUint8Array(base64) {
+    const padding = '='.repeat((4 - (base64.length % 4)) % 4);
+    const raw = atob((base64 + padding).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  }
+
+  async function toggleAlerts() {
+    if (!user) return;
+    setPushBusy(true);
+    try {
+      if (alertsOn) {
+        const reg = await navigator.serviceWorker?.getRegistration();
+        const sub = await reg?.pushManager?.getSubscription();
+        await sub?.unsubscribe();
+        localStorage.removeItem('kb_push');
+        setAlertsOn(false);
+        return;
+      }
+
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        return;
+      }
+
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') return;
+
+      const configResponse = await fetch(`${API}/api/push/config`);
+      const config = await configResponse.json();
+      if (!config.enabled || !config.publicKey) return;
+
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      const subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(config.publicKey),
+      });
+
+      const response = await fetch(`${API}/api/push/subscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ subscription: subscription.toJSON() }),
+      });
+
+      if (response.ok) {
+        localStorage.setItem('kb_push', '1');
+        setAlertsOn(true);
+      }
+    } catch (error) {
+      console.error('Push setup failed:', error);
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
   return (
     <div className="app">
       <header className="topbar">
@@ -612,6 +747,28 @@ function App() {
                 {user.name?.[0]?.toUpperCase() || 'F'}
               </span>
               <span className="user-name">{user.name}</span>
+              {allTeams.length > 0 && (
+                <select
+                  className="follow-select"
+                  value={favoriteTeam || ''}
+                  onChange={(e) => followTeam(e.target.value || null)}
+                  aria-label="Follow a team"
+                  title="Follow a team for targeted alerts"
+                >
+                  <option value="">No team</option>
+                  {allTeams.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              )}
+              <button
+                className={`ghost-btn ${alertsOn ? 'alerts-on' : ''}`}
+                onClick={toggleAlerts}
+                disabled={pushBusy}
+                title="Wicket & match alerts"
+              >
+                {alertsOn ? 'Alerts on' : 'Alerts'}
+              </button>
               <button className="ghost-btn" onClick={logout}>
                 Log out
               </button>
@@ -693,7 +850,13 @@ function App() {
               className={`match-pill ${match.id === selectedMatchId ? 'active' : ''}`}
               onClick={() => selectMatch(match.id)}
             >
-              <span className="pill-teams">{match.name}</span>
+              <span className="pill-teams">
+                {favoriteTeam &&
+                (match.team1 === favoriteTeam || match.team2 === favoriteTeam)
+                  ? '★ '
+                  : ''}
+                {match.name}
+              </span>
               <span className="pill-status">{match.status}</span>
             </button>
           ))}
@@ -703,6 +866,27 @@ function App() {
           <div className="match-end-banner">
             <strong>Full time</strong> — {matchEnd.summary}
           </div>
+        )}
+
+        {matchReport?.matchId === selectedMatchId && (
+          <section className="card report-card">
+            <div className="card-head">
+              <h2>Match report</h2>
+              {matchReport.mom && (
+                <span className="card-sub mom-badge">
+                  Player of the match: {matchReport.mom}
+                </span>
+              )}
+            </div>
+            <div className="report-body">
+              {matchReport.report
+                .split(/\n+/)
+                .filter(Boolean)
+                .map((para, i) => (
+                  <p key={i}>{para}</p>
+                ))}
+            </div>
+          </section>
         )}
 
         <section className="scoreboard">
@@ -837,7 +1021,13 @@ function App() {
                     {scorecard.batsmen.slice(0, 6).map((b) => (
                       <tr key={b.name}>
                         <td>
-                          {b.name}
+                          <button
+                            className="player-link"
+                            onClick={() => openPlayer(b.name)}
+                            title="View career stats"
+                          >
+                            {b.name}
+                          </button>
                           {b.notOut ? '*' : ''}
                         </td>
                         <td>{b.runs}</td>
@@ -860,7 +1050,15 @@ function App() {
                   <tbody>
                     {scorecard.bowlers.slice(0, 6).map((b) => (
                       <tr key={b.name}>
-                        <td>{b.name}</td>
+                        <td>
+                          <button
+                            className="player-link"
+                            onClick={() => openPlayer(b.name)}
+                            title="View career stats"
+                          >
+                            {b.name}
+                          </button>
+                        </td>
                         <td>{b.wickets}</td>
                         <td>{b.runsConceded}</td>
                         <td>{b.economy}</td>
@@ -1004,7 +1202,225 @@ function App() {
           <span>Ball-by-ball cricket · predictions · AI commentary</span>
         </footer>
       </main>
+
+      {playerModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setPlayerModal(null)}
+          role="presentation"
+        >
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Stats for ${playerModal.name}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="card-head">
+              <h2>{playerModal.name}</h2>
+              <button
+                className="ghost-btn small"
+                onClick={() => setPlayerModal(null)}
+              >
+                Close
+              </button>
+            </div>
+
+            {!playerModal.data && !playerModal.error && (
+              <p className="empty">Loading career stats…</p>
+            )}
+            {playerModal.error && (
+              <p className="empty">{playerModal.error}</p>
+            )}
+
+            {playerModal.data && (
+              <>
+                <p className="modal-sub">
+                  {playerModal.data.team || 'Free agent'}
+                  {playerModal.data.opponent
+                    ? ` vs ${playerModal.data.opponent}`
+                    : ''}
+                  {' · '}
+                  {playerModal.data.matches} matches
+                </p>
+
+                <h3 className="modal-h">Batting</h3>
+                <table className="stat-table">
+                  <tbody>
+                    <tr>
+                      <td>Runs</td>
+                      <td>{playerModal.data.batting.runs}</td>
+                    </tr>
+                    <tr>
+                      <td>Balls</td>
+                      <td>{playerModal.data.batting.balls}</td>
+                    </tr>
+                    <tr>
+                      <td>Strike rate</td>
+                      <td>{playerModal.data.batting.strikeRate}</td>
+                    </tr>
+                    <tr>
+                      <td>4s / 6s</td>
+                      <td>
+                        {playerModal.data.batting.fours} /{' '}
+                        {playerModal.data.batting.sixes}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                <h3 className="modal-h">Bowling</h3>
+                <table className="stat-table">
+                  <tbody>
+                    <tr>
+                      <td>Wickets</td>
+                      <td>{playerModal.data.bowling.wickets}</td>
+                    </tr>
+                    <tr>
+                      <td>Runs conceded</td>
+                      <td>{playerModal.data.bowling.runsConceded}</td>
+                    </tr>
+                    <tr>
+                      <td>Overs</td>
+                      <td>{playerModal.data.bowling.overs}</td>
+                    </tr>
+                    <tr>
+                      <td>Economy</td>
+                      <td>{playerModal.data.bowling.economy}</td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                {Object.keys(playerModal.data.batting.dismissals).length >
+                  0 && (
+                  <p className="modal-sub">
+                    Dismissals:{' '}
+                    {Object.entries(playerModal.data.batting.dismissals)
+                      .map(([type, count]) => `${type.replace('_', ' ')} ×${count}`)
+                      .join(', ')}
+                  </p>
+                )}
+
+                <button
+                  className="ghost-btn"
+                  onClick={() => openWagonWheel(playerModal.name)}
+                >
+                  Wagon wheel — this match
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {wagon && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setWagon(null)}
+          role="presentation"
+        >
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Wagon wheel for ${wagon.batter}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="card-head">
+              <h2>Wagon wheel</h2>
+              <button
+                className="ghost-btn small"
+                onClick={() => setWagon(null)}
+              >
+                Close
+              </button>
+            </div>
+            <p className="modal-sub">{wagon.batter} · this match</p>
+
+            {wagon.balls === null && (
+              <p className="empty">Loading ball positions…</p>
+            )}
+            {wagon.balls !== null && wagon.balls.length === 0 && (
+              <p className="empty">No balls faced yet.</p>
+            )}
+            {wagon.balls !== null && wagon.balls.length > 0 && (
+              <>
+                <WagonWheel balls={wagon.balls} />
+                <div className="ww-legend">
+                  <span><i style={{ background: '#7d8896' }} /> dot</span>
+                  <span><i style={{ background: '#cfd8c4' }} /> 1-3</span>
+                  <span><i style={{ background: '#8bc8ff' }} /> 4</span>
+                  <span><i style={{ background: 'var(--green)' }} /> 6</span>
+                  <span><i style={{ background: 'var(--red)' }} /> wicket</span>
+                  <span><i style={{ background: 'var(--amber)' }} /> extra</span>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+// Pitch-position wagon wheel. Ball placement is derived deterministically
+// from the ball seq so every fan sees the same wheel for the same ball.
+function WagonWheel({ balls }) {
+  const faced = balls.filter(
+    (b) => (b.extra_type ?? b.extraType) !== 'wide'
+  );
+
+  const dots = faced.map((b) => {
+    const seed = (Number(b.seq) * 2654435761) >>> 0;
+    let angle = ((seed % 628) / 100) * Math.PI;
+    if (seed % 2 === 0) angle += Math.PI; // mirror to the other side
+
+    const runs = Number(b.runs_bat ?? b.runs) || 0;
+    let dist;
+    let cls = 'dot';
+    if (b.wicket) {
+      dist = 26;
+      cls = 'wicket';
+    } else if (runs >= 6) {
+      dist = 90;
+      cls = 'six';
+    } else if (runs === 4) {
+      dist = 84;
+      cls = 'four';
+    } else if (runs >= 1) {
+      dist = 60;
+      cls = 'runs';
+    } else if (b.extra_type ?? b.extraType) {
+      dist = 55;
+      cls = 'extra';
+    } else {
+      dist = 48;
+    }
+
+    return {
+      key: b.seq,
+      x: 110 + Math.cos(angle) * dist,
+      y: 110 + Math.sin(angle) * dist * 0.92,
+      cls,
+    };
+  });
+
+  return (
+    <svg viewBox="0 0 220 220" className="wagon-svg" role="img"
+      aria-label="Wagon wheel of ball positions">
+      <circle cx="110" cy="110" r="98" className="ww-boundary" />
+      <circle cx="110" cy="110" r="98" className="ww-inner" />
+      {/* pitch, bowler's end at top */}
+      <rect x="102" y="14" width="16" height="192" className="ww-pitch" />
+      <rect x="104" y="14" width="4" height="8" className="ww-stumps" />
+      <rect x="112" y="14" width="4" height="8" className="ww-stumps" />
+      <rect x="104" y="198" width="4" height="8" className="ww-stumps" />
+      <rect x="112" y="198" width="4" height="8" className="ww-stumps" />
+      {dots.map((d) => (
+        <circle key={d.key} cx={d.x.toFixed(1)} cy={d.y.toFixed(1)}
+          r="4.5" className={`ww-dot ${d.cls}`} />
+      ))}
+    </svg>
   );
 }
 

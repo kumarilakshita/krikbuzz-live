@@ -13,6 +13,7 @@ import { getLeaderboard, ballJson, oversText } from './api.js';
 import { notifyMatch } from './push.js';
 import { maybeGenerateCommentary } from './commentary.js';
 import { isSimulationLeader } from './cluster.js';
+import { generateMatchReport } from './reports.js';
 
 export const simulatorRouter = Router();
 
@@ -466,6 +467,12 @@ class BallSimulator {
           title: 'Match finished',
           body: result.summary,
           tag: `match-${this.matchId}`,
+        });
+
+        // AI post-match report — fire and forget; stats are gathered
+        // immediately so a fast demo restart can't wipe them first.
+        generateMatchReport(this.matchId).catch((error) => {
+          console.error('Report generation failed:', error.message);
         });
 
         console.log(

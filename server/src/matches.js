@@ -111,3 +111,23 @@ matchesRouter.get('/:id/leaderboard', async (req, res) => {
     res.status(500).json({ error: 'Failed to load leaderboard' });
   }
 });
+
+// AI-written post-match report + player of the match (null until the
+// report has been generated after the match ends).
+matchesRouter.get('/:id/report', async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      'SELECT report, mom, status FROM matches WHERE id = $1',
+      [req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Match not found' });
+    res.json({
+      report: rows[0].report,
+      mom: rows[0].mom,
+      status: rows[0].status,
+    });
+  } catch (error) {
+    console.error('Report error:', error);
+    res.status(500).json({ error: 'Failed to load report' });
+  }
+});

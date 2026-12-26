@@ -26,7 +26,7 @@ export function pushConfig() {
   };
 }
 
-export async function saveSubscription(subscription, matchId) {
+export async function saveSubscription(subscription, matchId, userId = null) {
   const endpoint = subscription?.endpoint;
   const keys = subscription?.keys;
 
@@ -35,11 +35,13 @@ export async function saveSubscription(subscription, matchId) {
   }
 
   await pool.query(
-    `INSERT INTO push_subscriptions (endpoint, keys, match_id)
-     VALUES ($1, $2, $3)
+    `INSERT INTO push_subscriptions (endpoint, keys, match_id, user_id)
+     VALUES ($1, $2, $3, $4)
      ON CONFLICT (endpoint) DO UPDATE
-       SET keys = EXCLUDED.keys, match_id = EXCLUDED.match_id`,
-    [endpoint, JSON.stringify(keys), matchId || null]
+       SET keys = EXCLUDED.keys,
+           match_id = EXCLUDED.match_id,
+           user_id = EXCLUDED.user_id`,
+    [endpoint, JSON.stringify(keys), matchId || null, userId]
   );
 
   return true;
@@ -49,13 +51,34 @@ export async function notifyMatch(matchId, payload) {
   if (!enabled) return;
 
   try {
+    const { rows: matchRows } = await pool.query(
+      'SELECT team1, team2 FROM matches WHERE id = $1',
+      [matchId]
+    );
+    const teams = (matchRows[0]
+      ? [matchRows[0].team1, matchRows[0].team2]
+      : []
+    )
+      .filter(Boolean)
+      .map((t) => t.toLowerCase());
+
     const { rows } = await pool.query(
-      `SELECT id, endpoint, keys FROM push_subscriptions
-       WHERE match_id IS NULL OR match_id = $1`,
+      `SELECT s.id, s.endpoint, s.keys, u.favorite_team
+       FROM push_subscriptions s
+       LEFT JOIN users u ON u.id = s.user_id
+       WHERE s.match_id IS NULL OR s.match_id = $1`,
       [matchId]
     );
 
-    if (!rows.length) return;
+    // Fans who follow a team only get alerts for that team's matches;
+    // anonymous subscriptions and fans without a favorite get everything.
+    const targets = rows.filter((sub) => {
+      const fav = sub.favorite_team?.toLowerCase();
+      if (!fav) return true;
+      return teams.includes(fav);
+    });
+
+    if (!targets.length) return;
 
     const body = JSON.stringify({
       title: payload.title,
@@ -65,7 +88,7 @@ export async function notifyMatch(matchId, payload) {
     });
 
     await Promise.allSettled(
-      rows.map(async (sub) => {
+      targets.map(async (sub) => {
         try {
           await sendNotification(
             { endpoint: sub.endpoint, keys: sub.keys },

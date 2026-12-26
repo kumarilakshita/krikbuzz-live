@@ -9,7 +9,13 @@ if (!JWT_SECRET) throw new Error('JWT_SECRET is not set');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function publicUser(u) {
-  return { id: u.id, email: u.email, name: u.name, role: u.role };
+  return {
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    role: u.role,
+    favoriteTeam: u.favorite_team || null,
+  };
 }
 
 function signToken(user) {
@@ -32,7 +38,8 @@ authRouter.post('/signup', async (req, res) => {
     // role is never taken from the request: new accounts are always 'fan'
     const { rows } = await pool.query(
       `INSERT INTO users (email, name, password_hash, role)
-       VALUES ($1, $2, $3, 'fan') RETURNING id, email, name, role`,
+       VALUES ($1, $2, $3, 'fan')
+       RETURNING id, email, name, role, favorite_team`,
       [email.trim().toLowerCase(), name.trim(), hash]
     );
     const user = rows[0];
@@ -74,7 +81,7 @@ export async function requireAuth(req, res, next) {
     const payload = jwt.verify(token, JWT_SECRET);
     // load the user so the role always comes from the database
     const { rows } = await pool.query(
-      'SELECT id, email, name, role FROM users WHERE id = $1',
+      'SELECT id, email, name, role, favorite_team FROM users WHERE id = $1',
       [payload.sub]
     );
     if (!rows[0]) return res.status(401).json({ error: 'User no longer exists' });
@@ -93,7 +100,52 @@ export function requireRole(role) {
   };
 }
 
-authRouter.get('/me', requireAuth, (req, res) => res.json({ user: req.user }));
+authRouter.get('/me', requireAuth, (req, res) => {
+  res.json({
+    user: { ...req.user, favoriteTeam: req.user.favorite_team || null },
+  });
+});
+
+// Follow/unfollow a team — stored on the user so push notifications
+// and the UI can personalize to it.
+authRouter.put('/favorite', requireAuth, async (req, res) => {
+  const team = req.body?.team;
+
+  if (team !== null && (typeof team !== 'string' || !team.trim() || team.length > 60)) {
+    return res.status(400).json({ error: 'Invalid team' });
+  }
+
+  try {
+    const value = typeof team === 'string' && team.trim() ? team.trim() : null;
+    const { rows } = await pool.query(
+      'UPDATE users SET favorite_team = $2 WHERE id = $1 RETURNING id, email, name, role, favorite_team',
+      [req.user.id, value]
+    );
+    res.json({ user: publicUser(rows[0]) });
+  } catch (error) {
+    console.error('Favorite team error:', error);
+    res.status(500).json({ error: 'Could not update favorite team' });
+  }
+});
+
+// Like requireAuth but never rejects — used for endpoints that work
+// anonymously but personalize when a token is present (push subscribe).
+export async function optionalAuth(req, res, next) {
+  const header = req.headers.authorization ?? '';
+  const [scheme, token] = header.split(' ');
+  if (scheme !== 'Bearer' || !token) return next();
+  try {
+    const payload = jwt.verify(token, JWT_SECRET);
+    const { rows } = await pool.query(
+      'SELECT id, email, name, role, favorite_team FROM users WHERE id = $1',
+      [payload.sub]
+    );
+    if (rows[0]) req.user = rows[0];
+  } catch {
+    // invalid token → treat as anonymous
+  }
+  next();
+}
 
 export async function seedAdmin() {
   const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;

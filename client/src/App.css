@@ -962,3 +962,195 @@ body {
     text-align: center;
   }
 }
+
+/* PLAYER LINK + MODALS */
+
+.player-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--green);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(183, 255, 53, 0.35);
+  text-underline-offset: 3px;
+}
+
+.player-link:hover {
+  color: #d4ff70;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(4, 6, 4, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+.modal {
+  width: 100%;
+  max-width: 460px;
+  max-height: 86vh;
+  overflow-y: auto;
+  background: linear-gradient(150deg, var(--card-2), var(--card));
+  border: 1px solid var(--line-2);
+  border-radius: 20px;
+  padding: 22px 24px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+
+.modal h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.modal-sub {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  margin: 4px 0 14px;
+}
+
+.modal-h {
+  margin: 18px 0 8px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  color: var(--green);
+  text-transform: uppercase;
+}
+
+.modal .stat-table td:first-child {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* FOLLOW TEAM + ALERTS */
+
+.follow-select {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--card-3);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  max-width: 130px;
+}
+
+.follow-select:focus {
+  outline: 2px solid var(--green);
+  outline-offset: 1px;
+}
+
+.ghost-btn.alerts-on {
+  border-color: rgba(183, 255, 53, 0.5);
+  color: var(--green);
+  background: var(--green-dim);
+}
+
+.pill-teams .star,
+.match-pill .pill-teams {
+  /* star prefix uses the volt color via ::before below */
+}
+
+.match-pill .pill-teams::first-letter {
+  color: var(--gold);
+}
+
+/* MATCH REPORT */
+
+.report-card {
+  border-color: rgba(192, 132, 252, 0.3);
+}
+
+.report-body p {
+  margin: 0 0 12px;
+  color: #c3ccbb;
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.report-body p:last-child {
+  margin-bottom: 0;
+}
+
+.mom-badge {
+  color: var(--gold) !important;
+}
+
+/* WAGON WHEEL */
+
+.wagon-svg {
+  width: 100%;
+  max-width: 340px;
+  display: block;
+  margin: 8px auto 0;
+}
+
+.ww-boundary {
+  fill: rgba(183, 255, 53, 0.04);
+  stroke: var(--line-2);
+  stroke-width: 1.5;
+}
+
+.ww-inner {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.ww-pitch {
+  fill: rgba(255, 255, 255, 0.05);
+  stroke: var(--line-2);
+  stroke-width: 1;
+}
+
+.ww-stumps {
+  fill: #d8cfc0;
+}
+
+.ww-dot {
+  stroke: rgba(0, 0, 0, 0.5);
+  stroke-width: 0.5;
+}
+
+.ww-dot.dot { fill: #7d8896; }
+.ww-dot.runs { fill: #cfd8c4; }
+.ww-dot.four { fill: #8bc8ff; }
+.ww-dot.six { fill: var(--green); }
+.ww-dot.wicket { fill: var(--red); }
+.ww-dot.extra { fill: var(--amber); }
+
+.ww-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  justify-content: center;
+  margin-top: 10px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.ww-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ww-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}

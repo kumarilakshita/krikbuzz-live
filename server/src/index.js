@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { initDb } from './db.js';
-import { authRouter, seedAdmin } from './auth.js';
+import { authRouter, seedAdmin, optionalAuth } from './auth.js';
 import {
   simulatorRouter,
   startAutomaticCycles,
@@ -18,6 +18,7 @@ import { predictionsRouter } from './predictions.js';
 import { initializeRealtime } from './realtime.js';
 import { chatRouter } from './chat.js';
 import { matchesRouter } from './matches.js';
+import { playersRouter } from './players.js';
 import { pushConfig, saveSubscription } from './push.js';
 
 const app = express();
@@ -31,6 +32,7 @@ app.get('/api/health', (req, res) => {
 
 app.use('/api/auth', authRouter);
 app.use('/api/matches', matchesRouter);
+app.use('/api/players', playersRouter);
 app.use('/api/matches', predictionsRouter);
 app.use('/api/matches', chatRouter);
 app.use('/api/matches', simulatorRouter);
@@ -39,9 +41,13 @@ app.get('/api/push/config', (req, res) => {
   res.json(pushConfig());
 });
 
-app.post('/api/push/subscribe', async (req, res) => {
+app.post('/api/push/subscribe', optionalAuth, async (req, res) => {
   try {
-    const ok = await saveSubscription(req.body?.subscription, req.body?.matchId);
+    const ok = await saveSubscription(
+      req.body?.subscription,
+      req.body?.matchId,
+      req.user?.id || null
+    );
     if (!ok) {
       return res.status(400).json({ error: 'Invalid subscription' });
     }
