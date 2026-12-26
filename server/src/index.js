@@ -100,13 +100,24 @@ function listenWithRetry(attempt = 0) {
 
 initializeRealtime(server);
 
+// Bind the port before booting the simulators: Render's port scan only
+// needs the listener up, and a slow/stuck match boot must never keep
+// the whole service from coming online.
+listenWithRetry();
+
 // With REDIS_URL set, only the elected leader instance runs the ball
 // simulators; every instance still serves the API and WebSocket hub
 // (events arrive via Redis pub/sub). Without Redis this boots the
 // simulators directly, exactly as a single-instance deployment.
+// Failures retry in the background so a transient DB hiccup at boot
+// doesn't leave the site without live matches until the next deploy.
+const bootCycles = () =>
+  startAutomaticCycles().catch((error) => {
+    console.error('[boot] match cycles failed:', error.message);
+    setTimeout(bootCycles, 15000).unref?.();
+  });
+
 await initSimulationCluster({
-  onGain: () => startAutomaticCycles(),
+  onGain: bootCycles,
   onLoss: () => stopAutomaticCycles(),
 });
-
-listenWithRetry();

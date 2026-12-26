@@ -953,21 +953,28 @@ export async function startAutomaticCycles() {
   // overlapping deploys can boot two instances at once, and without
   // the lock their retire+insert interleaves into duplicate 'live'
   // matches that nothing ever simulates.
-  const lockClient = await pool.connect();
+  let lockClient;
   try {
+    lockClient = await pool.connect();
     await lockClient.query('SELECT pg_advisory_lock($1)', [
       CYCLES_LOCK_KEY,
     ]);
     await bootAutomaticCycles();
+  } catch (error) {
+    // Allow the caller's retry to run the boot again.
+    cyclesBooted = false;
+    throw error;
   } finally {
-    try {
-      await lockClient.query('SELECT pg_advisory_unlock($1)', [
-        CYCLES_LOCK_KEY,
-      ]);
-    } catch {
-      // Connection already dead — releasing destroys it anyway.
+    if (lockClient) {
+      try {
+        await lockClient.query('SELECT pg_advisory_unlock($1)', [
+          CYCLES_LOCK_KEY,
+        ]);
+      } catch {
+        // Connection already dead — releasing destroys it anyway.
+      }
+      lockClient.release();
     }
-    lockClient.release();
   }
 }
 
