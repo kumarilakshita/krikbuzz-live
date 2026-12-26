@@ -1,7 +1,7 @@
 // Krikbuzz Live service worker — handles push notifications and keeps
 // the app shell available offline.
 
-const CACHE = 'kb-live-v2';
+const CACHE = 'kb-live-v3';
 const SHELL = ['/', '/index.html', '/favicon.svg'];
 
 self.addEventListener('install', (event) => {

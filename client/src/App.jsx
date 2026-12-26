@@ -1737,11 +1737,11 @@ function App() {
 }
 
 const KIND_COLORS = {
-  four: ['#67e8f9', '#ff3d47', '#ffffff', '#7dd3fc'],
-  six: ['#ffd166', '#ff3d47', '#e879f9', '#ffffff'],
+  four: ['#67e8f9', '#a3e635', '#ffffff', '#7dd3fc'],
+  six: ['#ffd166', '#a3e635', '#e879f9', '#ffffff'],
   wicket: ['#ff4d6d', '#ffd166', '#ffffff', '#7d8aa3'],
-  century: ['#ffd166', '#ff3d47', '#e879f9', '#ffffff'],
-  'hat-trick': ['#ff3d47', '#ffd166', '#ff4d6d', '#ffffff'],
+  century: ['#ffd166', '#a3e635', '#e879f9', '#ffffff'],
+  'hat-trick': ['#a3e635', '#ffd166', '#ff4d6d', '#ffffff'],
 };
 
 const BIG_KINDS = new Set(['six', 'century', 'hat-trick']);
