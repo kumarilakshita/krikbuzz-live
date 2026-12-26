@@ -528,12 +528,31 @@ body {
 }
 
 .sb-inn-team {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 1.5px;
   text-transform: uppercase;
   color: var(--accent);
   margin-bottom: 8px;
+}
+
+.team-flag {
+  width: 22px;
+  height: 15px;
+  object-fit: cover;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15);
+  flex-shrink: 0;
+}
+
+.sb-title .team-flag {
+  width: 30px;
+  height: 20px;
+  vertical-align: -3px;
+  margin: 0 3px;
 }
 
 .sb-inn-score {

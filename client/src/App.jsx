@@ -35,6 +35,36 @@ const WICKET_TEXT = {
   run_out: 'is run out',
 };
 
+// ISO 3166-1 alpha-2 codes for flagcdn.com. West Indies has no flag —
+// it is a regional side, not a country.
+const TEAM_FLAGS = {
+  Afghanistan: 'af',
+  Australia: 'au',
+  Bangladesh: 'bd',
+  England: 'gb-eng',
+  India: 'in',
+  'New Zealand': 'nz',
+  Pakistan: 'pk',
+  'South Africa': 'za',
+  'Sri Lanka': 'lk',
+};
+
+function TeamFlag({ name }) {
+  const code = TEAM_FLAGS[name];
+  if (!code) return null;
+  return (
+    <img
+      className="team-flag"
+      src={`https://flagcdn.com/w80/${code}.png`}
+      srcSet={`https://flagcdn.com/w40/${code}.png 40w, https://flagcdn.com/w80/${code}.png 80w`}
+      sizes="22px"
+      alt=""
+      loading="lazy"
+      draggable={false}
+    />
+  );
+}
+
 function App() {
   const [balls, setBalls] = useState([]);
   const [matches, setMatches] = useState([]);
@@ -1217,7 +1247,18 @@ function App() {
               <span className="sb-dot"></span>
               {matchStatus === 'live' ? 'LIVE' : matchStatus.toUpperCase()}
             </div>
-            <h1 className="sb-title">{matchName}</h1>
+            <h1 className="sb-title">
+              {matchDetail?.match?.team1 && matchDetail?.match?.team2 ? (
+                <>
+                  {matchDetail.match.team1}{' '}
+                  <TeamFlag name={matchDetail.match.team1} /> vs{' '}
+                  {matchDetail.match.team2}{' '}
+                  <TeamFlag name={matchDetail.match.team2} />
+                </>
+              ) : (
+                matchName
+              )}
+            </h1>
             {user?.role === 'admin' && matchStatus === 'live' && (
               <button className="ghost-btn" onClick={startMatch}>
                 Restart sim
@@ -1232,7 +1273,10 @@ function App() {
                   key={inn.innings}
                   className={`sb-inn ${inn.innings === scoreboard.currentInnings ? 'current' : ''}`}
                 >
-                  <div className="sb-inn-team">{inn.battingTeam}</div>
+                  <div className="sb-inn-team">
+                    <TeamFlag name={inn.battingTeam} />
+                    {inn.battingTeam}
+                  </div>
                   <div className="sb-inn-score">
                     {inn.runs}
                     <span className="sb-wkts">/{inn.wickets}</span>
@@ -1247,6 +1291,12 @@ function App() {
             <div className="sb-innings">
               <div className={`sb-inn current`}>
                 <div className="sb-inn-team">
+                  <TeamFlag
+                    name={
+                      scoreboard?.current?.battingTeam ||
+                      matchName.split(' vs ')[0]
+                    }
+                  />
                   {scoreboard?.current?.battingTeam || matchName.split(' vs ')[0]}
                 </div>
                 <div className="sb-inn-score">
