@@ -16,6 +16,25 @@ function authHeaders() {
 
 const BUCKETS = ['0-5', '6-10', '11+'];
 
+const REACTION_EMOJIS = ['🔥', '😮', '💯', '🙌', '😂'];
+
+const MILESTONE_RUNS = [25, 50, 75, 100];
+const MILESTONE_LABEL = {
+  25: 'Quarter-century',
+  50: 'Fifty',
+  75: 'Seventy-five',
+  100: 'Century',
+};
+
+const WICKET_TEXT = {
+  bowled: 'is bowled',
+  caught: 'is caught',
+  lbw: 'is lbw',
+  stumped: 'is stumped',
+  hit_wicket: 'is out hit wicket',
+  run_out: 'is run out',
+};
+
 function App() {
   const [balls, setBalls] = useState([]);
   const [matches, setMatches] = useState([]);
@@ -46,6 +65,9 @@ function App() {
   const [wagon, setWagon] = useState(null);
   const [matchReport, setMatchReport] = useState(null);
   const [celebration, setCelebration] = useState(null);
+  const [milestones, setMilestones] = useState([]);
+  const [reactions, setReactions] = useState({});
+  const [floaters, setFloaters] = useState([]);
   const [pushBusy, setPushBusy] = useState(false);
   const [alertsOn, setAlertsOn] = useState(
     () => localStorage.getItem('kb_push') === '1'
@@ -149,10 +171,12 @@ function App() {
 
     async function loadMatchData() {
       try {
-        const [chatResponse, boardResponse] = await Promise.all([
-          fetch(`${API}/api/matches/${selectedMatchId}/chat`),
-          fetch(`${API}/api/matches/${selectedMatchId}/leaderboard`),
-        ]);
+        const [chatResponse, boardResponse, reactResponse] =
+          await Promise.all([
+            fetch(`${API}/api/matches/${selectedMatchId}/chat`),
+            fetch(`${API}/api/matches/${selectedMatchId}/leaderboard`),
+            fetch(`${API}/api/matches/${selectedMatchId}/reactions`),
+          ]);
 
         if (chatResponse.ok) {
           const data = await chatResponse.json();
@@ -162,6 +186,11 @@ function App() {
         if (boardResponse.ok) {
           const data = await boardResponse.json();
           setLeaderboard(data.leaderboard);
+        }
+
+        if (reactResponse.ok) {
+          const data = await reactResponse.json();
+          setReactions(data.reactions || {});
         }
       } catch (error) {
         console.error('Failed to load match data:', error);
@@ -174,6 +203,23 @@ function App() {
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedMatchId]);
+
+  // Keep milestone baselines aligned with the authoritative scorecard so
+  // batters who scored before we connected don't retrigger milestones.
+  useEffect(() => {
+    if (!scorecard?.batsmen) return;
+    for (const b of scorecard.batsmen) {
+      let entry = batterFormRef.current.get(b.name);
+      if (!entry) {
+        entry = { runs: 0, hit: new Set() };
+        batterFormRef.current.set(b.name, entry);
+      }
+      entry.runs = Math.max(entry.runs, Number(b.runs) || 0);
+      for (const t of MILESTONE_RUNS) {
+        if (entry.runs >= t) entry.hit.add(t);
+      }
+    }
+  }, [scorecard]);
 
   // Load recent deliveries over REST (used on match change and resync).
   async function loadBalls() {
@@ -204,6 +250,11 @@ function App() {
   const lastSeqRef = useRef(0);
   const seenSeqsRef = useRef(new Set());
   const audioCtxRef = useRef(null);
+  const floaterIdRef = useRef(0);
+  const milestoneIdRef = useRef(0);
+  const batterFormRef = useRef(new Map());
+  const hatTrickRef = useRef({ bowler: null, count: 0 });
+  const overRef = useRef({ key: '', runs: 0, wkts: 0 });
 
   // Browsers block audio until the first user gesture — resume the
   // shared context on interaction so celebration sounds can play.
@@ -225,6 +276,11 @@ function App() {
   useEffect(() => {
     lastSeqRef.current = 0;
     seenSeqsRef.current = new Set();
+    batterFormRef.current = new Map();
+    hatTrickRef.current = { bowler: null, count: 0 };
+    overRef.current = { key: '', runs: 0, wkts: 0 };
+    setMilestones([]);
+    setFloaters([]);
     let ws;
     let retry = 0;
     let disposed = false;
@@ -255,27 +311,44 @@ function App() {
             Number(ball.seq) || 0
           );
 
-          // Celebrate only genuinely live fours/sixes — replayed
+          // React to only genuinely live deliveries — replayed
           // catch-up balls and REST-healed history stay quiet.
           const isFresh =
             !data.replay && !seenSeqsRef.current.has(ball.seq);
           if (isFresh) {
             seenSeqsRef.current.add(ball.seq);
+            const bigMoment = checkMilestones(ball);
             const isSix = ball.sixes === true || batRuns(ball) === 6;
             const isFour =
               !isSix && (ball.fours === true || batRuns(ball) === 4);
-            if (
-              !ball.wicket &&
-              (isSix || isFour) &&
-              document.visibilityState === 'visible'
-            ) {
-              setCelebration({
-                kind: isSix ? 'six' : 'four',
-                seq: ball.seq,
-                batsman: ball.batsman,
-                key: `${ball.seq}-${Date.now()}`,
-              });
-              playCelebrationSound(isSix ? 'six' : 'four');
+            if (document.visibilityState === 'visible') {
+              if (bigMoment) {
+                setCelebration(bigMoment);
+                playCelebrationSound(bigMoment.kind);
+              } else if (ball.wicket) {
+                const kindText =
+                  WICKET_TEXT[ball.wicketKind ?? ball.wicket_type] ||
+                  'is out';
+                setCelebration({
+                  kind: 'wicket',
+                  key: `${ball.seq}-${Date.now()}`,
+                  title: 'WICKET!',
+                  sub: `${ball.outBatter ?? ball.out_batter ?? ball.batsman} ${kindText} — ${ball.bowler} has the breakthrough`,
+                });
+                playCelebrationSound('wicket');
+              } else if (isSix || isFour) {
+                setCelebration({
+                  kind: isSix ? 'six' : 'four',
+                  seq: ball.seq,
+                  batsman: ball.batsman,
+                  key: `${ball.seq}-${Date.now()}`,
+                  title: isSix ? 'SIX!' : 'FOUR!',
+                  sub: isSix
+                    ? `${ball.batsman} launches it into the stands`
+                    : `${ball.batsman} threads it through the covers`,
+                });
+                playCelebrationSound(isSix ? 'six' : 'four');
+              }
             }
           }
 
@@ -321,6 +394,25 @@ function App() {
 
         if (data.type === 'leaderboard') {
           setLeaderboard(data.leaderboard || []);
+        }
+
+        if (data.type === 'reactions') {
+          setReactions((previous) => ({
+            ...previous,
+            [data.seq]: data.reactions,
+          }));
+          if (data.emoji) {
+            const id = ++floaterIdRef.current;
+            setFloaters((previous) => [
+              ...previous.slice(-8),
+              { id, seq: data.seq, emoji: data.emoji },
+            ]);
+            setTimeout(() => {
+              setFloaters((previous) =>
+                previous.filter((f) => f.id !== id)
+              );
+            }, 1400);
+          }
         }
 
         if (data.type === 'over_scored' || data.type === 'innings_summary') {
@@ -378,16 +470,22 @@ function App() {
         return;
       }
       const now = ctx.currentTime;
+      const big = ['six', 'century', 'hat-trick'].includes(kind);
       const notes =
-        kind === 'six'
-          ? [523.25, 659.25, 783.99, 1046.5]
-          : [329.63, 392.0];
+        kind === 'century'
+          ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+          : kind === 'wicket'
+            ? [196.0, 155.56, 130.81]
+            : big
+              ? [523.25, 659.25, 783.99, 1046.5]
+              : [329.63, 392.0];
+      const step = kind === 'wicket' ? 0.12 : 0.09;
       notes.forEach((freq, i) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = kind === 'six' ? 'square' : 'triangle';
+        osc.type = kind === 'wicket' ? 'sawtooth' : big ? 'square' : 'triangle';
         osc.frequency.value = freq;
-        const t = now + i * 0.09;
+        const t = now + i * step;
         gain.gain.setValueAtTime(0.0001, t);
         gain.gain.exponentialRampToValueAtTime(0.18, t + 0.02);
         gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
@@ -397,6 +495,115 @@ function App() {
       });
     } catch {
       // Audio is a nicety — never break the feed for it.
+    }
+  }
+
+  function pushMilestone(text) {
+    const id = ++milestoneIdRef.current;
+    setMilestones((previous) => [...previous.slice(-3), { id, text }]);
+    setTimeout(() => {
+      setMilestones((previous) =>
+        previous.filter((m) => m.id !== id)
+      );
+    }, 4200);
+  }
+
+  // Watches each live ball for milestone moments. Returns a celebration
+  // object for the big ones (century, hat-trick); everything else
+  // becomes a toast.
+  function checkMilestones(ball) {
+    const legal = ball.is_legal ?? ball.legal;
+    const bat = batRuns(ball);
+    const extras = Number(ball.extras ?? 0);
+
+    if (legal) {
+      // Over tracker — evaluates the finished over when the number rolls.
+      const key = `${ball.innings}:${ball.over}`;
+      if (overRef.current.key && overRef.current.key !== key) {
+        const prev = overRef.current;
+        if (prev.runs >= 15) {
+          pushMilestone(`Blistering over — ${prev.runs} runs!`);
+        } else if (prev.wkts >= 2) {
+          pushMilestone(`${prev.wkts} wickets in that over!`);
+        }
+      }
+      if (overRef.current.key !== key) {
+        overRef.current = { key, runs: 0, wkts: 0 };
+      }
+      overRef.current.runs += bat + extras;
+      if (ball.wicket) overRef.current.wkts += 1;
+
+      // Hat-trick — three wickets on consecutive legal deliveries.
+      const bowler = ball.bowler;
+      if (bowler) {
+        if (hatTrickRef.current.bowler !== bowler) {
+          hatTrickRef.current = { bowler, count: 0 };
+        }
+        if (ball.wicket) {
+          hatTrickRef.current.count += 1;
+          if (hatTrickRef.current.count === 3) {
+            hatTrickRef.current.count = 0;
+            return {
+              kind: 'hat-trick',
+              key: `m-${ball.seq}-${Date.now()}`,
+              title: 'HAT-TRICK!',
+              sub: `${bowler} removes three in three`,
+            };
+          }
+        } else {
+          hatTrickRef.current.count = 0;
+        }
+      }
+    }
+
+    // Batting milestones — runs are synced with the scorecard so players
+    // who scored before we connected don't retrigger old milestones.
+    const batter = ball.batsman;
+    const isWide = (ball.extra_type ?? ball.extraType) === 'wide';
+    if (batter && !isWide) {
+      let entry = batterFormRef.current.get(batter);
+      if (!entry) {
+        entry = { runs: 0, hit: new Set() };
+        batterFormRef.current.set(batter, entry);
+      }
+      const outName = ball.outBatter ?? ball.out_batter;
+      if (ball.wicket && outName === batter) {
+        if (entry.runs >= 50) {
+          pushMilestone(`${batter} falls for ${entry.runs}!`);
+        }
+        batterFormRef.current.delete(batter);
+      } else {
+        const before = entry.runs;
+        entry.runs += bat;
+        for (const t of MILESTONE_RUNS) {
+          if (before < t && entry.runs >= t && !entry.hit.has(t)) {
+            entry.hit.add(t);
+            if (t === 100) {
+              return {
+                kind: 'century',
+                key: `m-${ball.seq}-${Date.now()}`,
+                title: 'CENTURY!',
+                sub: `${batter} reaches three figures`,
+              };
+            }
+            pushMilestone(`${MILESTONE_LABEL[t]} for ${batter}!`);
+          }
+        }
+      }
+    }
+
+    return null;
+  }
+
+  async function reactToBall(seq, emoji) {
+    try {
+      await fetch(`${API}/api/matches/${selectedMatchId}/reactions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ seq, emoji }),
+      });
+    } catch {
+      // Reactions are best-effort — the WS event updates everyone anyway.
     }
   }
 
@@ -1072,7 +1279,41 @@ function App() {
                           {ball.batsman} vs {ball.bowler}
                         </div>
                         <p>{ball.commentary}</p>
+                        <div className="feed-reactions">
+                          {REACTION_EMOJIS.map((emoji) => {
+                            const count =
+                              reactions[ball.seq]?.[emoji] || 0;
+                            return (
+                              <button
+                                key={emoji}
+                                type="button"
+                                className="react-btn"
+                                onClick={() =>
+                                  reactToBall(ball.seq, emoji)
+                                }
+                                aria-label={`React ${emoji}`}
+                              >
+                                {emoji}
+                                {count > 0 && (
+                                  <span
+                                    key={count}
+                                    className="react-count"
+                                  >
+                                    {count}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
+                      {floaters
+                        .filter((f) => f.seq === ball.seq)
+                        .map((f) => (
+                          <span key={f.id} className="react-float">
+                            {f.emoji}
+                          </span>
+                        ))}
                     </div>
                   ))
                 )}
@@ -1442,6 +1683,16 @@ function App() {
         </div>
       )}
 
+      {milestones.length > 0 && (
+        <div className="milestone-stack" aria-live="polite">
+          {milestones.map((m) => (
+            <div key={m.id} className="milestone-toast">
+              {m.text}
+            </div>
+          ))}
+        </div>
+      )}
+
       {celebration && (
         <Celebration
           celebration={celebration}
@@ -1452,42 +1703,44 @@ function App() {
   );
 }
 
-const CONFETTI_COLORS = [
-  '#b7ff35',
-  '#ffd166',
-  '#c084fc',
-  '#7dd3fc',
-  '#fb923c',
-  '#ffffff',
-];
+const KIND_COLORS = {
+  four: ['#8bc8ff', '#b7ff35', '#ffffff', '#7dd3fc'],
+  six: ['#ffd166', '#b7ff35', '#c084fc', '#ffffff'],
+  wicket: ['#ff6b6b', '#ffd166', '#ffffff', '#7d8896'],
+  century: ['#b7ff35', '#ffd166', '#c084fc', '#ffffff'],
+  'hat-trick': ['#b7ff35', '#ffd166', '#ff6b6b', '#ffffff'],
+};
 
-// Full-screen moment for fours and sixes: flash, confetti burst,
-// big typography, and (post-gesture) a synth stinger.
+const BIG_KINDS = new Set(['six', 'century', 'hat-trick']);
+
+// Full-screen moment for boundaries, wickets, centuries and hat-tricks:
+// flash, confetti burst, big typography, and (post-gesture) a stinger.
 function Celebration({ celebration, onDone }) {
   useEffect(() => {
     const timer = setTimeout(onDone, 2600);
     return () => clearTimeout(timer);
   }, [onDone]);
 
+  const palette = KIND_COLORS[celebration.kind] || CONFETTI_COLORS;
+  const count = BIG_KINDS.has(celebration.kind) ? 36 : 24;
+
   const particles = useMemo(
     () =>
-      Array.from(
-        { length: celebration.kind === 'six' ? 36 : 24 },
-        (_, i) => {
-          const angle =
-            (i / 24) * Math.PI * 2 + Math.random() * 0.6;
-          const dist = 120 + Math.random() * 220;
-          return {
-            dx: Math.cos(angle) * dist,
-            dy: Math.sin(angle) * dist - 80,
-            rot: Math.random() * 720 - 360,
-            delay: Math.random() * 0.15,
-            color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-            size: 6 + Math.random() * 8,
-            round: Math.random() > 0.5,
-          };
-        }
-      ),
+      Array.from({ length: count }, (_, i) => {
+        const angle =
+          (i / 24) * Math.PI * 2 + Math.random() * 0.6;
+        const dist = 120 + Math.random() * 220;
+        return {
+          dx: Math.cos(angle) * dist,
+          dy: Math.sin(angle) * dist - 80,
+          rot: Math.random() * 720 - 360,
+          delay: Math.random() * 0.15,
+          color: palette[i % palette.length],
+          size: 6 + Math.random() * 8,
+          round: Math.random() > 0.5,
+        };
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [celebration.kind]
   );
 
@@ -1517,13 +1770,8 @@ function Celebration({ celebration, onDone }) {
         ))}
       </div>
       <div className="celebration-text">
-        <strong>{celebration.kind === 'six' ? 'SIX!' : 'FOUR!'}</strong>
-        <span>
-          {celebration.batsman}{' '}
-          {celebration.kind === 'six'
-            ? 'launches it into the stands'
-            : 'threads it through the covers'}
-        </span>
+        <strong>{celebration.title}</strong>
+        <span>{celebration.sub}</span>
       </div>
     </div>
   );

@@ -256,6 +256,45 @@ test('leaderboard: returns ranked rows', async () => {
   assert.ok(Array.isArray(res.json.leaderboard));
 });
 
+// ---------- Reactions ----------
+
+test('reactions: validates emoji, counts, dedupes per user', async () => {
+  // latest ball seq from the feed
+  const ballsRes = await api('/matches/demo/balls?tail=1');
+  assert.equal(ballsRes.status, 200);
+  const seq = ballsRes.json.balls.at(-1)?.seq;
+  assert.ok(seq, 'no balls to react to');
+
+  // invalid emoji rejected
+  const bad = await api(`/matches/demo/reactions`, {
+    method: 'POST',
+    body: { seq, emoji: 'not-an-emoji' },
+  });
+  assert.equal(bad.status, 400);
+
+  // valid reaction counted once per user (second POST is a no-op)
+  const first = await api(`/matches/demo/reactions`, {
+    method: 'POST',
+    token: fanToken,
+    body: { seq, emoji: '🔥' },
+  });
+  assert.equal(first.status, 200);
+  assert.equal(first.json.reactions['🔥'], 1);
+
+  const second = await api(`/matches/demo/reactions`, {
+    method: 'POST',
+    token: fanToken,
+    body: { seq, emoji: '🔥' },
+  });
+  assert.equal(second.status, 200);
+  assert.equal(second.json.reactions['🔥'], 1);
+
+  // GET reflects stored counts
+  const list = await api(`/matches/demo/reactions`);
+  assert.equal(list.status, 200);
+  assert.equal(list.json.reactions[String(seq)]['🔥'], 1);
+});
+
 // ---------- M5: fan chat ----------
 
 test('chat: requires auth, rejects abuse, rate-limits', async () => {

@@ -19,6 +19,7 @@ import { initializeRealtime } from './realtime.js';
 import { chatRouter } from './chat.js';
 import { matchesRouter } from './matches.js';
 import { playersRouter } from './players.js';
+import { reactionsRouter } from './reactions.js';
 import { pushConfig, saveSubscription } from './push.js';
 
 const app = express();
@@ -35,6 +36,7 @@ app.use('/api/matches', matchesRouter);
 app.use('/api/players', playersRouter);
 app.use('/api/matches', predictionsRouter);
 app.use('/api/matches', chatRouter);
+app.use('/api/matches', reactionsRouter);
 app.use('/api/matches', simulatorRouter);
 
 app.get('/api/push/config', (req, res) => {

@@ -182,3 +182,7 @@ export function broadcastMatchEnd(matchId, result) {
 export function broadcastAiCommentary(matchId, seq, text) {
   emit({ type: 'ai_commentary', matchId, seq, text });
 }
+
+export function broadcastReactions(matchId, seq, reactions, emoji) {
+  emit({ type: 'reactions', matchId, seq, reactions, emoji });
+}
