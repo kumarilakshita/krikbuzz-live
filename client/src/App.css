@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Bebas+Neue&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Oswald:wght@400;500;600;700&display=swap');
 
 :root {
   font-family: 'Inter', sans-serif;
@@ -58,8 +58,8 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 16px;
-  padding: 16px clamp(16px, 5%, 48px);
+  gap: 12px;
+  padding: 12px clamp(14px, 4%, 40px);
   background: rgba(7, 11, 18, 0.85);
   backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--line);
@@ -91,10 +91,10 @@ body {
 }
 
 .brand-name {
-  font-family: 'Bebas Neue', 'Arial Narrow', sans-serif;
-  font-size: 30px;
-  font-weight: 400;
-  letter-spacing: 1.5px;
+  font-family: 'Oswald', sans-serif;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 2.5px;
   line-height: 1;
   text-transform: uppercase;
 }
@@ -114,7 +114,7 @@ body {
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
 }
 
 .user-chip {
@@ -145,7 +145,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 13px;
+  padding: 5px 11px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--card);
@@ -183,10 +183,10 @@ body {
 .page {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 28px clamp(14px, 4%, 32px) 48px;
+  padding: 20px clamp(12px, 4%, 28px) 36px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 /* CARDS */
@@ -195,7 +195,7 @@ body {
   background: linear-gradient(150deg, var(--card-2), var(--card));
   border: 1px solid var(--line);
   border-radius: 18px;
-  padding: 22px 24px;
+  padding: 16px 20px;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.42);
 }
 
@@ -204,7 +204,7 @@ body {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  margin-bottom: 18px;
+  margin-bottom: 12px;
 }
 
 .card-head h2 {
@@ -244,8 +244,8 @@ body {
   max-width: calc(100vw - 20px);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 18px;
+  gap: 8px;
+  padding: 16px;
   background: linear-gradient(150deg, var(--card-2), var(--card));
   border: 1px solid var(--line-2);
   border-radius: 16px;
@@ -268,7 +268,7 @@ body {
 }
 
 .auth-dropdown input {
-  padding: 11px 13px;
+  padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--line-2);
   background: var(--card-3);
@@ -312,7 +312,7 @@ body {
 /* BUTTONS */
 
 .primary-btn {
-  padding: 12px 22px;
+  padding: 10px 20px;
   border: none;
   border-radius: 10px;
   background: var(--accent);
@@ -347,7 +347,7 @@ body {
 }
 
 .ghost-btn {
-  padding: 8px 14px;
+  padding: 7px 12px;
   border: 1px solid var(--line-2);
   border-radius: 10px;
   background: var(--card);
@@ -373,19 +373,19 @@ body {
 
 .match-rail {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   overflow-x: auto;
-  padding-bottom: 6px;
+  padding-bottom: 4px;
   scrollbar-width: thin;
 }
 
 .match-pill {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 10px 16px;
+  gap: 2px;
+  padding: 8px 13px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--card);
   font-family: inherit;
   cursor: pointer;
@@ -424,8 +424,8 @@ body {
 /* MATCH END */
 
 .match-end-banner {
-  padding: 14px 20px;
-  border-radius: 14px;
+  padding: 10px 16px;
+  border-radius: 12px;
   background: linear-gradient(90deg, #d98a2b, #ffb454);
   color: #2e1f04;
   font-size: 14px;
@@ -446,7 +446,7 @@ body {
     linear-gradient(160deg, #101a2c 0%, #0a101d 60%, #0e1728 100%);
   border: 1px solid #2c3d58;
   border-radius: 22px;
-  padding: 26px clamp(18px, 4%, 36px) 30px;
+  padding: 20px clamp(16px, 4%, 32px) 24px;
   color: #fff;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
   position: relative;
@@ -468,7 +468,7 @@ body {
   display: flex;
   align-items: center;
   gap: 16px;
-  margin-bottom: 22px;
+  margin-bottom: 14px;
   position: relative;
   z-index: 1;
 }
@@ -477,7 +477,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 13px;
+  padding: 5px 11px;
   border-radius: 4px;
   background: var(--accent);
   color: #ffffff;
@@ -496,9 +496,9 @@ body {
 
 .sb-title {
   margin: 0;
-  font-family: 'Bebas Neue', 'Arial Narrow', sans-serif;
-  font-size: clamp(30px, 4.5vw, 44px);
-  font-weight: 400;
+  font-family: 'Oswald', sans-serif;
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 600;
   letter-spacing: 1px;
   line-height: 1;
   flex: 1;
@@ -508,7 +508,7 @@ body {
 .sb-innings {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 14px;
+  gap: 10px;
   position: relative;
   z-index: 1;
 }
@@ -517,7 +517,7 @@ body {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--line);
   border-radius: 16px;
-  padding: 18px 22px;
+  padding: 13px 18px;
 }
 
 .sb-inn.current {
@@ -535,11 +535,11 @@ body {
 }
 
 .sb-inn-score {
-  font-family: 'Bebas Neue', 'Arial Narrow', sans-serif;
-  font-size: clamp(64px, 9vw, 92px);
-  font-weight: 400;
-  line-height: 0.9;
-  letter-spacing: 1px;
+  font-family: 'Oswald', sans-serif;
+  font-size: clamp(46px, 6.5vw, 68px);
+  font-weight: 600;
+  line-height: 0.95;
+  letter-spacing: 1.5px;
 }
 
 .sb-wkts {
@@ -568,7 +568,7 @@ body {
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-  gap: 20px;
+  gap: 16px;
   align-items: start;
 }
 
@@ -581,22 +581,22 @@ body {
 .ball-dots {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 20px;
-  min-height: 40px;
+  gap: 6px;
+  margin-bottom: 14px;
+  min-height: 34px;
 }
 
 .dot {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 36px;
-  height: 36px;
-  padding: 0 8px;
-  border-radius: 10px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 7px;
+  border-radius: 9px;
   background: var(--card-3);
   border: 1px solid var(--line);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
   color: var(--ink);
 }
@@ -615,8 +615,8 @@ body {
 
 .feed-item {
   display: flex;
-  gap: 14px;
-  padding: 14px 0;
+  gap: 10px;
+  padding: 10px 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -629,13 +629,13 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 38px;
-  height: 38px;
-  border-radius: 10px;
+  min-width: 32px;
+  height: 32px;
+  border-radius: 9px;
   background: var(--card-3);
   border: 1px solid var(--line);
   font-weight: 800;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .feed-badge.four { background: var(--blue-dim); border-color: rgba(103, 232, 249, 0.4); color: var(--blue); }
@@ -658,8 +658,8 @@ body {
 
 .feed-body p {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.7;
+  font-size: 12.5px;
+  line-height: 1.55;
   color: #bcc7da;
 }
 
@@ -688,7 +688,7 @@ body {
 }
 
 .stat-table td {
-  padding: 8px;
+  padding: 6px 8px;
   border-bottom: 1px solid #1a2536;
   font-weight: 600;
 }
@@ -717,12 +717,12 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  padding: 14px 8px;
+  padding: 10px 8px;
   border: 2px solid var(--line);
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--card-3);
   font-family: inherit;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 800;
   color: var(--ink);
   cursor: pointer;
@@ -756,8 +756,8 @@ body {
 /* LEADERBOARD */
 
 .board {
-  margin-top: 22px;
-  padding-top: 18px;
+  margin-top: 14px;
+  padding-top: 14px;
   border-top: 1px solid var(--line);
 }
 
@@ -782,12 +782,12 @@ body {
 .board li {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 9px 13px;
+  gap: 8px;
+  padding: 7px 11px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--card-3);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .board li:first-child {
@@ -1036,8 +1036,8 @@ body {
   overflow-y: auto;
   background: linear-gradient(150deg, var(--card-2), var(--card));
   border: 1px solid var(--line-2);
-  border-radius: 20px;
-  padding: 22px 24px;
+  border-radius: 18px;
+  padding: 18px 20px;
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
 }
 
@@ -1070,7 +1070,7 @@ body {
 /* FOLLOW TEAM + ALERTS */
 
 .follow-select {
-  padding: 7px 10px;
+  padding: 6px 9px;
   border-radius: 8px;
   border: 1px solid var(--line-2);
   background: var(--card-3);
@@ -1269,8 +1269,9 @@ body {
 
 .celebration-text strong {
   display: block;
-  font-family: 'Bebas Neue', 'Arial Narrow', sans-serif;
-  font-size: clamp(64px, 14vw, 130px);
+  font-family: 'Oswald', sans-serif;
+  font-size: clamp(56px, 12vw, 104px);
+  font-weight: 600;
   line-height: 0.95;
   letter-spacing: 4px;
   color: var(--accent);
