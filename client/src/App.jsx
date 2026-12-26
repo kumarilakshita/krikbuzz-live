@@ -47,6 +47,7 @@ function App() {
   const [chatStatus, setChatStatus] = useState('');
   const [user, setUser] = useState(null);
   const [authMode, setAuthMode] = useState('login');
+  const [authOpen, setAuthOpen] = useState(false);
   const [authName, setAuthName] = useState('');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
@@ -729,6 +730,7 @@ function App() {
       setUser(data.user);
       setAuthStatus('');
       setAuthPassword('');
+      setAuthOpen(false);
     } catch (error) {
       setAuthStatus('Cannot connect to the server');
     }
@@ -1063,12 +1065,96 @@ function App() {
               </button>
             </div>
           ) : (
-            <button
-              className="ghost-btn"
-              onClick={() => document.getElementById('auth-card')?.scrollIntoView({ behavior: 'smooth' })}
-            >
-              Sign in
-            </button>
+            <div className="auth-menu">
+              <button
+                className="ghost-btn"
+                onClick={() => setAuthOpen((open) => !open)}
+                aria-expanded={authOpen}
+                aria-haspopup="dialog"
+              >
+                Sign in
+              </button>
+              {authOpen && (
+                <>
+                  <div
+                    className="auth-backdrop"
+                    onClick={() => setAuthOpen(false)}
+                  />
+                  <div
+                    className="auth-dropdown"
+                    role="dialog"
+                    aria-label="Sign in or create account"
+                  >
+                    <div className="auth-dropdown-head">
+                      <h2>
+                        {authMode === 'login'
+                          ? 'Welcome back'
+                          : 'Join the crowd'}
+                      </h2>
+                      <button
+                        className="ghost-btn small"
+                        onClick={() => setAuthOpen(false)}
+                        aria-label="Close sign in"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    {authMode === 'signup' && (
+                      <input
+                        type="text"
+                        placeholder="Your name"
+                        value={authName}
+                        onChange={(event) => setAuthName(event.target.value)}
+                      />
+                    )}
+
+                    <input
+                      type="email"
+                      placeholder="Email address"
+                      value={authEmail}
+                      onChange={(event) => setAuthEmail(event.target.value)}
+                      autoFocus
+                    />
+
+                    <input
+                      type="password"
+                      placeholder="Password (min. 8 characters)"
+                      value={authPassword}
+                      onChange={(event) => setAuthPassword(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') handleAuth();
+                      }}
+                    />
+
+                    <button className="primary-btn block" onClick={handleAuth}>
+                      {authMode === 'login' ? 'Log in' : 'Create account'}
+                    </button>
+
+                    <p className="auth-switch">
+                      {authMode === 'login'
+                        ? 'New here? '
+                        : 'Already have an account? '}
+                      <button
+                        className="link-btn"
+                        onClick={() => {
+                          setAuthMode(
+                            authMode === 'login' ? 'signup' : 'login'
+                          );
+                          setAuthStatus('');
+                        }}
+                      >
+                        {authMode === 'login' ? 'Sign up' : 'Log in'}
+                      </button>
+                    </p>
+
+                    {authStatus && (
+                      <p className="form-status">{authStatus}</p>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           )}
 
           <div className={`conn-pill ${connection === 'Live' ? 'is-live' : ''}`}>
@@ -1079,59 +1165,6 @@ function App() {
       </header>
 
       <main className="page">
-        {!user && (
-          <section className="card auth-card" id="auth-card">
-            <div className="card-head">
-              <h2>{authMode === 'login' ? 'Welcome back' : 'Join the crowd'}</h2>
-              <span className="card-sub">Free fan account</span>
-            </div>
-
-            {authMode === 'signup' && (
-              <input
-                type="text"
-                placeholder="Your name"
-                value={authName}
-                onChange={(event) => setAuthName(event.target.value)}
-              />
-            )}
-
-            <input
-              type="email"
-              placeholder="Email address"
-              value={authEmail}
-              onChange={(event) => setAuthEmail(event.target.value)}
-            />
-
-            <input
-              type="password"
-              placeholder="Password (min. 8 characters)"
-              value={authPassword}
-              onChange={(event) => setAuthPassword(event.target.value)}
-            />
-
-            <button className="primary-btn" onClick={handleAuth}>
-              {authMode === 'login' ? 'Log in' : 'Create account'}
-            </button>
-
-            <p className="auth-switch">
-              {authMode === 'login'
-                ? "New here? "
-                : 'Already have an account? '}
-              <button
-                className="link-btn"
-                onClick={() => {
-                  setAuthMode(authMode === 'login' ? 'signup' : 'login');
-                  setAuthStatus('');
-                }}
-              >
-                {authMode === 'login' ? 'Sign up' : 'Log in'}
-              </button>
-            </p>
-
-            {authStatus && <p className="form-status">{authStatus}</p>}
-          </section>
-        )}
-
         <nav className="match-rail" aria-label="Matches">
           {matches.map((match) => (
             <button
