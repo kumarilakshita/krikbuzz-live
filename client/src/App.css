@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Bebas+Neue&display=swap');
 
 :root {
   font-family: 'Inter', sans-serif;
@@ -1153,4 +1153,119 @@ body {
   height: 9px;
   border-radius: 50%;
   display: inline-block;
+}
+
+/* CELEBRATIONS (fours & sixes) */
+
+.celebration {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.celebration-flash {
+  position: absolute;
+  inset: -20%;
+  background: radial-gradient(
+    circle at 50% 45%,
+    var(--flash-color, rgba(183, 255, 53, 0.35)),
+    transparent 60%
+  );
+  animation: flash-pulse 0.9s ease-out forwards;
+}
+
+.celebration-four {
+  --flash-color: rgba(139, 200, 255, 0.4);
+}
+
+.celebration-six {
+  --flash-color: rgba(255, 209, 102, 0.45);
+}
+
+@keyframes flash-pulse {
+  0% { opacity: 0; transform: scale(0.6); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.15); }
+}
+
+.celebration-burst {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+}
+
+.confetti {
+  position: absolute;
+  left: 0;
+  top: 0;
+  background: var(--color);
+  animation: confetti-fly 1.5s cubic-bezier(0.15, 0.6, 0.4, 1) var(--delay) forwards;
+}
+
+@keyframes confetti-fly {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+  70% { opacity: 1; }
+  100% {
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy)))
+      rotate(var(--rot)) scale(0.6);
+    opacity: 0;
+  }
+}
+
+.celebration-text {
+  position: relative;
+  text-align: center;
+  animation: text-pop 2.4s cubic-bezier(0.2, 0.9, 0.3, 1.2) forwards;
+}
+
+.celebration-text strong {
+  display: block;
+  font-family: 'Bebas Neue', 'Arial Narrow', sans-serif;
+  font-size: clamp(64px, 14vw, 130px);
+  line-height: 0.95;
+  letter-spacing: 4px;
+  color: var(--green);
+  text-shadow:
+    0 0 30px rgba(183, 255, 53, 0.55),
+    0 6px 0 rgba(0, 0, 0, 0.35);
+}
+
+.celebration-six .celebration-text strong {
+  color: var(--gold);
+  text-shadow:
+    0 0 40px rgba(255, 209, 102, 0.6),
+    0 6px 0 rgba(0, 0, 0, 0.35);
+}
+
+.celebration-text span {
+  display: block;
+  margin-top: 10px;
+  font-size: clamp(14px, 2.4vw, 18px);
+  font-weight: 700;
+  color: var(--ink);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
+}
+
+@keyframes text-pop {
+  0% { transform: scale(0.4) rotate(-4deg); opacity: 0; }
+  18% { transform: scale(1.12) rotate(2deg); opacity: 1; }
+  28% { transform: scale(1) rotate(0deg); }
+  80% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(1.05) translateY(-14px); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confetti,
+  .celebration-flash,
+  .celebration-text {
+    animation-duration: 0.01s;
+  }
 }

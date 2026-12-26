@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 
 // Dev server (:5173) talks to the local backend; production builds use
@@ -45,6 +45,7 @@ function App() {
   const [playerModal, setPlayerModal] = useState(null);
   const [wagon, setWagon] = useState(null);
   const [matchReport, setMatchReport] = useState(null);
+  const [celebration, setCelebration] = useState(null);
   const [pushBusy, setPushBusy] = useState(false);
   const [alertsOn, setAlertsOn] = useState(
     () => localStorage.getItem('kb_push') === '1'
@@ -201,9 +202,29 @@ function App() {
   }, [selectedMatchId]);
 
   const lastSeqRef = useRef(0);
+  const seenSeqsRef = useRef(new Set());
+  const audioCtxRef = useRef(null);
+
+  // Browsers block audio until the first user gesture — resume the
+  // shared context on interaction so celebration sounds can play.
+  useEffect(() => {
+    const unlock = () => {
+      const ctx = audioCtxRef.current;
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
 
   useEffect(() => {
     lastSeqRef.current = 0;
+    seenSeqsRef.current = new Set();
     let ws;
     let retry = 0;
     let disposed = false;
@@ -233,6 +254,30 @@ function App() {
             lastSeqRef.current,
             Number(ball.seq) || 0
           );
+
+          // Celebrate only genuinely live fours/sixes — replayed
+          // catch-up balls and REST-healed history stay quiet.
+          const isFresh =
+            !data.replay && !seenSeqsRef.current.has(ball.seq);
+          if (isFresh) {
+            seenSeqsRef.current.add(ball.seq);
+            const isSix = ball.sixes === true || batRuns(ball) === 6;
+            const isFour =
+              !isSix && (ball.fours === true || batRuns(ball) === 4);
+            if (
+              !ball.wicket &&
+              (isSix || isFour) &&
+              document.visibilityState === 'visible'
+            ) {
+              setCelebration({
+                kind: isSix ? 'six' : 'four',
+                seq: ball.seq,
+                batsman: ball.batsman,
+                key: `${ball.seq}-${Date.now()}`,
+              });
+              playCelebrationSound(isSix ? 'six' : 'four');
+            }
+          }
 
           setBalls((previous) => {
             const exists = previous.some(
@@ -317,6 +362,43 @@ function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedMatchId]);
+
+  // Short synthesized stingers — no audio assets needed. Silent no-op
+  // until the browser lets us make a sound (post-gesture).
+  function playCelebrationSound(kind) {
+    try {
+      if (!audioCtxRef.current) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        audioCtxRef.current = new Ctx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+        return;
+      }
+      const now = ctx.currentTime;
+      const notes =
+        kind === 'six'
+          ? [523.25, 659.25, 783.99, 1046.5]
+          : [329.63, 392.0];
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = kind === 'six' ? 'square' : 'triangle';
+        osc.frequency.value = freq;
+        const t = now + i * 0.09;
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(0.18, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.32);
+      });
+    } catch {
+      // Audio is a nicety — never break the feed for it.
+    }
+  }
 
   const currentInnings = balls.length
     ? balls[balls.length - 1].innings
@@ -1359,6 +1441,90 @@ function App() {
           </div>
         </div>
       )}
+
+      {celebration && (
+        <Celebration
+          celebration={celebration}
+          onDone={() => setCelebration(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+const CONFETTI_COLORS = [
+  '#b7ff35',
+  '#ffd166',
+  '#c084fc',
+  '#7dd3fc',
+  '#fb923c',
+  '#ffffff',
+];
+
+// Full-screen moment for fours and sixes: flash, confetti burst,
+// big typography, and (post-gesture) a synth stinger.
+function Celebration({ celebration, onDone }) {
+  useEffect(() => {
+    const timer = setTimeout(onDone, 2600);
+    return () => clearTimeout(timer);
+  }, [onDone]);
+
+  const particles = useMemo(
+    () =>
+      Array.from(
+        { length: celebration.kind === 'six' ? 36 : 24 },
+        (_, i) => {
+          const angle =
+            (i / 24) * Math.PI * 2 + Math.random() * 0.6;
+          const dist = 120 + Math.random() * 220;
+          return {
+            dx: Math.cos(angle) * dist,
+            dy: Math.sin(angle) * dist - 80,
+            rot: Math.random() * 720 - 360,
+            delay: Math.random() * 0.15,
+            color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+            size: 6 + Math.random() * 8,
+            round: Math.random() > 0.5,
+          };
+        }
+      ),
+    [celebration.kind]
+  );
+
+  return (
+    <div
+      className={`celebration celebration-${celebration.kind}`}
+      key={celebration.key}
+      aria-hidden="true"
+    >
+      <div className="celebration-flash" />
+      <div className="celebration-burst">
+        {particles.map((p, i) => (
+          <span
+            key={i}
+            className="confetti"
+            style={{
+              '--dx': `${p.dx}px`,
+              '--dy': `${p.dy}px`,
+              '--rot': `${p.rot}deg`,
+              '--delay': `${p.delay}s`,
+              '--color': p.color,
+              width: p.size,
+              height: p.round ? p.size : p.size * 0.5,
+              borderRadius: p.round ? '50%' : '2px',
+            }}
+          />
+        ))}
+      </div>
+      <div className="celebration-text">
+        <strong>{celebration.kind === 'six' ? 'SIX!' : 'FOUR!'}</strong>
+        <span>
+          {celebration.batsman}{' '}
+          {celebration.kind === 'six'
+            ? 'launches it into the stands'
+            : 'threads it through the covers'}
+        </span>
+      </div>
     </div>
   );
 }

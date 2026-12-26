@@ -84,7 +84,9 @@ async function subscribe(ws, matchId, since, silent = false) {
   if (ws.readyState !== 1) return;
 
   for (const row of rows) {
-    ws.send(JSON.stringify({ type: 'ball', ...ballJson(row, meta) }));
+    // `replay` lets clients distinguish catch-up history from live
+    // deliveries (e.g. so only live fours/sixes trigger celebrations).
+    ws.send(JSON.stringify({ type: 'ball', ...ballJson(row, meta), replay: true }));
     ws.lastSeq = Math.max(ws.lastSeq, Number(row.seq));
   }
 
