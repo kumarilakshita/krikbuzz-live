@@ -12,7 +12,7 @@ import { scoreCompletedOver } from './predictions.js';
 import { getLeaderboard, ballJson, oversText } from './api.js';
 import { notifyMatch } from './push.js';
 import { maybeGenerateCommentary } from './commentary.js';
-import { isSimulationLeader } from './cluster.js';
+import { isSimulationLeader, simulationInstanceId } from './cluster.js';
 import { generateMatchReport } from './reports.js';
 
 export const simulatorRouter = Router();
@@ -26,7 +26,6 @@ const OVER_DELAY_MS = 2500;
 
 // The spec requires an always-live demo match with this exact id.
 export const DEMO_MATCH_ID = 'demo';
-const demoInfo = () => cycles[0];
 
 const cycles = [
   {
@@ -151,6 +150,20 @@ const cycles = [
   },
 ];
 
+// The permanent 'demo' match deliberately uses a fixture that is NOT
+// in `cycles`: the automatic boot and the completion rotation would
+// otherwise create a second live match for the same pairing (the old
+// demo was India vs Australia, duplicating cycle 1).
+const demoFixture = {
+  cycle: 0,
+  teamA: 'Australia',
+  teamB: 'England',
+  playersA: cycles[0].playersB,
+  playersB: cycles[1].playersA,
+};
+
+const demoInfo = () => demoFixture;
+
 const WICKET_TYPES = [
   ['bowled', 25],
   ['caught', 35],
@@ -175,7 +188,7 @@ function pickWeighted(entries) {
 }
 
 function cycleInfoForTeams(team1, team2) {
-  const found = cycles.find(
+  const found = [...cycles, demoFixture].find(
     (c) =>
       (c.teamA === team1 && c.teamB === team2) ||
       (c.teamA === team2 && c.teamB === team1)
@@ -942,7 +955,34 @@ export function stopAutomaticCycles() {
   automaticTimers.clear();
 }
 
-const CYCLES_LOCK_KEY = 727401;
+const CYCLES_LOCK_KEY = 'cycles';
+const CYCLES_LOCK_OWNER = simulationInstanceId();
+
+// Table-based boot lock (see schema.sql) — atomic per statement, so it
+// survives Neon's transaction pooler where session advisory locks leak.
+async function acquireCyclesLock() {
+  const { rows } = await pool.query(
+    `INSERT INTO sim_boot_lock (key, owner, expires_at)
+     VALUES ($1, $2, now() + interval '2 minutes')
+     ON CONFLICT (key) DO UPDATE
+       SET owner = $2, expires_at = now() + interval '2 minutes'
+       WHERE sim_boot_lock.expires_at < now()
+     RETURNING key`,
+    [CYCLES_LOCK_KEY, CYCLES_LOCK_OWNER]
+  );
+  return rows.length > 0;
+}
+
+async function releaseCyclesLock() {
+  try {
+    await pool.query(
+      'DELETE FROM sim_boot_lock WHERE key = $1 AND owner = $2',
+      [CYCLES_LOCK_KEY, CYCLES_LOCK_OWNER]
+    );
+  } catch {
+    // Row expires on its own after 2 minutes anyway.
+  }
+}
 
 export async function startAutomaticCycles() {
   // Guard against overlapping boots in this process.
@@ -953,28 +993,23 @@ export async function startAutomaticCycles() {
   // overlapping deploys can boot two instances at once, and without
   // the lock their retire+insert interleaves into duplicate 'live'
   // matches that nothing ever simulates.
-  let lockClient;
   try {
-    lockClient = await pool.connect();
-    await lockClient.query('SELECT pg_advisory_lock($1)', [
-      CYCLES_LOCK_KEY,
-    ]);
+    let waited = false;
+    for (;;) {
+      if (await acquireCyclesLock()) break;
+      if (!waited) {
+        waited = true;
+        console.log('[boot] waiting for match-cycle lock…');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
     await bootAutomaticCycles();
   } catch (error) {
     // Allow the caller's retry to run the boot again.
     cyclesBooted = false;
     throw error;
   } finally {
-    if (lockClient) {
-      try {
-        await lockClient.query('SELECT pg_advisory_unlock($1)', [
-          CYCLES_LOCK_KEY,
-        ]);
-      } catch {
-        // Connection already dead — releasing destroys it anyway.
-      }
-      lockClient.release();
-    }
+    await releaseCyclesLock();
   }
 }
 

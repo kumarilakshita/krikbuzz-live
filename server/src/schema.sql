@@ -79,3 +79,13 @@ ALTER TABLE matches ADD COLUMN IF NOT EXISTS report TEXT;
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS mom TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS favorite_team TEXT;
 ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS user_id INT REFERENCES users(id);
+
+-- Cross-instance boot lock for the match simulator. A table row, not a
+-- session advisory lock: Neon's transaction pooler can move a session
+-- across backends between statements, which leaks pg_advisory_lock
+-- forever and hangs every later boot.
+CREATE TABLE IF NOT EXISTS sim_boot_lock (
+  key TEXT PRIMARY KEY,
+  owner TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL
+);
